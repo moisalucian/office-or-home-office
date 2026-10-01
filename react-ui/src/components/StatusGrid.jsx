@@ -1,8 +1,11 @@
 import StatusCard from './StatusCard';
+import { isTeamIncluded } from '../teams';
 import './StatusGrid.css';
 
-function StatusGrid({ statuses, tomorrowDate, nextWorkingDayName }) {
-  const tomorrowStatuses = Object.entries(statuses).filter(([_, v]) => v.date === tomorrowDate);
+function StatusGrid({ statuses, tomorrowDate, nextWorkingDayName, members = {}, selectedTeam = 'ALL', selectedTeamsMulti = [] }) {
+  const tomorrowStatuses = Object.entries(statuses)
+    .filter(([_, v]) => v.date === tomorrowDate)
+    .filter(([user]) => isTeamIncluded(members[user]?.team, selectedTeam, selectedTeamsMulti));
 
   return (
     <div className="status-section">

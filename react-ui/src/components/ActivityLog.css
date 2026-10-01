@@ -257,6 +257,33 @@
   min-width: 0;
 }
 
+/* Team divider row shown in the overview table only when "All Teams" is selected */
+.overview-team-group:not(:first-child) .overview-team-divider {
+  margin-top: 0.2rem;
+}
+
+.overview-team-divider {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.4rem;
+  gap: 0.5rem;
+}
+
+.overview-team-divider::before,
+.overview-team-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--divider-color);
+}
+
+.overview-team-divider-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .overview-cell {
   padding: 0.2rem;
   text-align: center;

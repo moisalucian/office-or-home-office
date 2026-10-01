@@ -58,12 +58,33 @@ VITE_FIREBASE_APP_ID=1:123456789:web:abcdefghijklmnop
    ```
 
 ### 3. Security Rules (Important for Team Admins!)
-For team usage, update your Firebase Realtime Database rules:
+For team usage, update your Firebase Realtime Database rules. Since version 2.2, the app
+also uses an `activityLogs` node and a `members` node (name -> team), so make sure your
+rules cover the whole database, not just `statuses`:
+
+```json
+{
+  "rules": {
+    ".read": true,
+    ".write": true
+  }
+}
+```
+
+If you'd rather scope rules per-node instead of opening the whole database, list all three:
 
 ```json
 {
   "rules": {
     "statuses": {
+      ".read": true,
+      ".write": true
+    },
+    "activityLogs": {
+      ".read": true,
+      ".write": true
+    },
+    "members": {
       ".read": true,
       ".write": true
     }

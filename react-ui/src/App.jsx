@@ -19,13 +19,23 @@ import {
   manualUpdateCheck as performManualUpdateCheck,
   setCurrentVersion
 } from "./versionCheck";
-import { logStatusChange, getActivityLogs } from "./activityLogger";
+import { logStatusChange, getActivityLogs, cleanupOldLogs } from "./activityLogger";
 import { initializeAuth, waitForAuth } from "./auth";
+import {
+  subscribeMembers,
+  isNameTaken,
+  getTeamsList,
+  renameMember,
+  deleteMember,
+  deleteStatusEntry,
+  cleanupOldStatuses
+} from "./teams";
 
 // Components
 import WindowControls from "./components/WindowControls";
 import StatusGrid from "./components/StatusGrid";
 import ActivityLog from "./components/ActivityLog";
+import MembersManagement from "./components/MembersManagement";
 // import Settings from "./components/Settings";
 
 // Hooks
@@ -54,6 +64,21 @@ import { STATUS_TYPES, CACHE_DURATION, UPDATE_CHECK_INTERVAL } from "./utils/con
 function App() {
   const [name, setName] = useState("");
   const [oldName, setOldName] = useState(null);
+  const [team, setTeam] = useState("");
+  const [members, setMembers] = useState({});
+  const [teamSuggestionsOpen, setTeamSuggestionsOpen] = useState(false);
+  const [showMembersManagement, setShowMembersManagement] = useState(false);
+  const [selectedTeamFilter, setSelectedTeamFilter] = useState(() => {
+    return localStorage.getItem('selectedTeamFilter') || 'ALL';
+  });
+  const [selectedTeamsMulti, setSelectedTeamsMulti] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('selectedTeamsMulti')) || [];
+    } catch {
+      return [];
+    }
+  });
+  const [teamMultiPickerOpen, setTeamMultiPickerOpen] = useState(false);
   const [statuses, setStatuses] = useState({});
   const [isNameSaved, setIsNameSaved] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -397,15 +422,34 @@ function App() {
 
   useEffect(() => {
     const savedName = loadSetting("username");
+    const savedTeam = loadSetting("userteam");
     if (savedName) {
       setName(savedName);
       setOldName(savedName);
+      setTeam(savedTeam || "");
       setIsNameSaved(true);
       // Load notifications for the saved user
       const loaded = loadNotificationSettings(savedName);
       setNotifications(loaded);
     }
+
+    // Default "Dashboard for Team(s)" to the user's own team the very first time only -
+    // once they've explicitly picked a filter (including "All Teams"), that choice is remembered instead.
+    if (!localStorage.getItem('selectedTeamFilter') && savedTeam) {
+      setSelectedTeamFilter(savedTeam);
+      localStorage.setItem('selectedTeamFilter', savedTeam);
+    }
   }, []);
+
+  // Nudge existing users (saved before the team feature existed) to add a team once
+  useEffect(() => {
+    if (isNameSaved && !team) {
+      const nudgeTimer = setTimeout(() => {
+        setStatusMessageWithTimeout('You need to select or create a team tag. Click "Edit Name/Team" to add yours.', 'red', 6000);
+      }, 1500);
+      return () => clearTimeout(nudgeTimer);
+    }
+  }, [isNameSaved]);
 
   // Initialize anonymous authentication on app startup
   useEffect(() => {
@@ -443,6 +487,66 @@ function App() {
     return () => unsubscribe();
   }, [firebaseConfigured]);
 
+  // Listen for the team/member registry (used for duplicate-name checks and team filtering)
+  useEffect(() => {
+    if (!firebaseConfigured || !database) {
+      return;
+    }
+
+    const unsubscribe = subscribeMembers((data) => setMembers(data));
+    return () => unsubscribe();
+  }, [firebaseConfigured]);
+
+  // If a teammate removes this user via Members Management, send them back to first-time setup.
+  // hadMembershipRef only flips true once we've actually seen a registry entry for this name,
+  // so legacy users who never set a team yet are never mistaken for a "removed" member.
+  const hadMembershipRef = useRef(false);
+  useEffect(() => {
+    if (isNameSaved && name && members[name]) {
+      hadMembershipRef.current = true;
+      return;
+    }
+    if (isNameSaved && name && hadMembershipRef.current && !members[name]) {
+      hadMembershipRef.current = false;
+      localStorage.removeItem('username');
+      localStorage.removeItem('userteam');
+      setIsNameSaved(false);
+      setName('');
+      setTeam('');
+      setOldName(null);
+      setStatusMessageWithTimeout('Your profile was removed by a teammate. Please set up your name and team again.', 'red', 8000);
+    }
+  }, [members, isNameSaved, name]);
+
+  const teamsList = useMemo(() => getTeamsList(members), [members]);
+
+  const trimmedNameInput = name.trim();
+  const isDuplicateName = !isNameSaved && !!trimmedNameInput && isNameTaken(trimmedNameInput, oldName, members, statuses);
+
+  const teamSuggestions = useMemo(() => {
+    const query = team.trim().toLowerCase();
+    if (!query) return teamsList;
+    return teamsList.filter((t) => t.toLowerCase().includes(query));
+  }, [team, teamsList]);
+
+  const handleSelectedTeamFilterChange = (e) => {
+    const value = e.target.value;
+    setSelectedTeamFilter(value);
+    localStorage.setItem('selectedTeamFilter', value);
+    // Open the picker right away so an empty "Multiple Teams" selection isn't a silent dead end
+    setTeamMultiPickerOpen(value === 'MULTIPLE');
+  };
+
+  const toggleMultiTeamSelection = (teamName) => {
+    setSelectedTeamsMulti((prev) => {
+      const next = prev.includes(teamName)
+        ? prev.filter((t) => t !== teamName)
+        : [...prev, teamName];
+      localStorage.setItem('selectedTeamsMulti', JSON.stringify(next));
+      return next;
+    });
+  };
+
   // Auto-refresh at midnight to handle day transitions
   useEffect(() => {
     const setupMidnightRefresh = () => {
@@ -461,29 +565,8 @@ function App() {
         // Clean up old Firebase data (older than 7 days)
         if (database) {
           try {
-            const statusesRef = ref(database, "statuses");
-            const snapshot = await get(statusesRef);
-            
-            if (snapshot.exists()) {
-              const allStatuses = snapshot.val();
-              const sevenDaysAgo = new Date();
-              sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-              const cutoffDate = sevenDaysAgo.toISOString().split('T')[0];
-              
-              console.log(`Cleaning up status data older than ${cutoffDate}`);
-              
-              let cleanupCount = 0;
-              for (const [userName, userData] of Object.entries(allStatuses)) {
-                if (userData && userData.date && userData.date < cutoffDate) {
-                  const userRef = ref(database, `statuses/${userName}`);
-                  await remove(userRef);
-                  cleanupCount++;
-                  console.log(`Removed old status for ${userName} from ${userData.date}`);
-                }
-              }
-              
-              console.log(`Firebase cleanup complete: removed ${cleanupCount} old status entries`);
-            }
+            const removedCount = await cleanupOldStatuses();
+            console.log(`Firebase cleanup complete: removed ${removedCount} old status entries`);
           } catch (error) {
             console.error('Error during Firebase cleanup:', error);
           }
@@ -823,12 +906,25 @@ function App() {
   };
 
   const handleSaveName = async () => {
-    if (!name) {
+    const trimmedName = name.trim();
+    const trimmedTeam = team.trim();
+
+    if (!trimmedName) {
       alert("Please enter a name.");
       return;
     }
 
-    if (oldName && oldName !== name) {
+    if (isNameTaken(trimmedName, oldName, members, statuses)) {
+      setStatusMessageWithTimeout(`The name "${trimmedName}" is already used by another team member. Please choose a different name.`, 'red');
+      return;
+    }
+
+    if (!trimmedTeam) {
+      setStatusMessageWithTimeout('You need to select or create a team tag.', 'red');
+      return;
+    }
+
+    if (oldName && oldName !== trimmedName) {
       try {
         // Ensure user is authenticated before database operations
         await waitForAuth();
@@ -837,28 +933,43 @@ function App() {
         const snapshot = await get(oldUserRef);
         if (snapshot.exists()) {
           const oldData = snapshot.val();
-          const newUserRef = ref(database, `statuses/${name}`);
+          const newUserRef = ref(database, `statuses/${trimmedName}`);
           await set(newUserRef, oldData);
           await remove(oldUserRef);
-          setStatusMessageWithTimeout(`${name} took over status from ${oldName}.`, 'blue');
+          setStatusMessageWithTimeout(`${trimmedName} took over status from ${oldName}.`, 'blue');
         }
-        updateNotificationSettingsName(oldName, name);
+        updateNotificationSettingsName(oldName, trimmedName);
       } catch (err) {
         console.error("Error transferring status:", err);
         setStatusMessageWithTimeout("An error occurred while transferring the old status.", 'red');
       }
     }
 
-    localStorage.setItem("username", name);
+    try {
+      await renameMember(oldName, trimmedName, trimmedTeam);
+    } catch (err) {
+      console.error("Error saving team/member info:", err);
+      setStatusMessageWithTimeout("An error occurred while saving your team.", 'red');
+    }
+
+    localStorage.setItem("username", trimmedName);
+    localStorage.setItem("userteam", trimmedTeam);
+    setName(trimmedName);
+    setTeam(trimmedTeam);
     setIsNameSaved(true);
-    setOldName(name);
+    setOldName(trimmedName);
+    setTeamSuggestionsOpen(false);
+
+    // Default the team dashboard filter to their own team the very first time only
+    if (!localStorage.getItem('selectedTeamFilter')) {
+      setSelectedTeamFilter(trimmedTeam);
+      localStorage.setItem('selectedTeamFilter', trimmedTeam);
+    }
   };
 
-  const handleEditName = () => {
-    localStorage.removeItem("username");
-    setIsNameSaved(false);
+  const handleEditNameTeam = () => {
     setOldName(name);
-    setName("");
+    setIsNameSaved(false);
   };
 
   // Listen for sound errors
@@ -1064,6 +1175,45 @@ function App() {
     console.log('=== openFirebaseConfig END ===');
   };
 
+  const openMembersManagement = async () => {
+    // Load fresh activity logs so the "logged in past 7 days?" column is accurate
+    try {
+      await loadActivityLogs();
+    } catch (error) {
+      console.error('Error loading activity logs for Members Management:', error);
+    }
+    setShowMembersManagement(true);
+  };
+
+  const handleDeleteMember = async (memberName) => {
+    try {
+      await deleteMember(memberName);
+      setStatusMessageWithTimeout(`${memberName} was removed from the team registry.`, 'blue');
+    } catch (error) {
+      console.error('Error deleting member:', error);
+      setStatusMessageWithTimeout(`An error occurred while removing ${memberName}.`, 'red');
+    }
+  };
+
+  const handleDeleteStatusEntry = async (entryName) => {
+    try {
+      await deleteStatusEntry(entryName);
+      setStatusMessageWithTimeout(`Removed the stray status entry for ${entryName}.`, 'blue');
+    } catch (error) {
+      console.error('Error deleting status entry:', error);
+      setStatusMessageWithTimeout(`An error occurred while removing that status entry.`, 'red');
+    }
+  };
+
+  const handleRunCleanupNow = async () => {
+    const removedStatuses = await cleanupOldStatuses();
+    const removedLogs = await cleanupOldLogs();
+    // Refresh in-memory data so the UI reflects what was just cleaned up
+    setActivityLogsCache(null);
+    await loadActivityLogs();
+    return { removedStatuses, removedLogs: removedLogs || 0 };
+  };
+
   // Settings and theme integration useEffect
   useEffect(() => {
     if (window.electronAPI) {
@@ -1261,6 +1411,9 @@ function App() {
           <ActivityLog 
             activityLogs={activityLogs} 
             statuses={statuses}
+            members={members}
+            selectedTeam={selectedTeamFilter}
+            selectedTeamsMulti={selectedTeamsMulti}
             isWindowMode={true}
             onResetLayout={resetLayout}
           />
@@ -1379,6 +1532,9 @@ function App() {
                 <ActivityLog 
                   activityLogs={activityLogs} 
                   statuses={statuses}
+                  members={members}
+                  selectedTeam={selectedTeamFilter}
+                  selectedTeamsMulti={selectedTeamsMulti}
                   isWindowMode={false}
                   onResetLayout={resetLayout}
                 />
@@ -1578,6 +1734,20 @@ function App() {
                 </div>
               </div>
 
+              {/* Members Management - caution zone, styled to stand out from routine settings */}
+              <div className="setting-item">
+                <div className="setting-label" title="View registered members and remove people who left">
+                  <span className="setting-title caution-label">⚠️ Members Management</span>
+                  <button 
+                    className="firebase-config-button caution-button"
+                    onClick={openMembersManagement}
+                    title="View and clean up registered members and teams"
+                  >
+                    🧑‍🤝‍🧑 Manage
+                  </button>
+                </div>
+              </div>
+
               {/* App Updates - moved to last position */}
               <div className="setting-item">
                 <div className="setting-label" title="Check for app updates">
@@ -1644,6 +1814,59 @@ function App() {
           '--content-width': isMaximized ? (sidebarOpen ? `calc(100% - ${sidebarWidth}px)` : '100%') : '100%'
         }}
       >
+        <div className="team-filter-container" style={{ marginBottom: "1rem" }}>
+          <label className="team-filter-label" htmlFor="team-filter-select">Dashboard for Team(s):</label>
+          <select
+            id="team-filter-select"
+            className="setting-select team-filter-select"
+            value={selectedTeamFilter}
+            onChange={handleSelectedTeamFilterChange}
+          >
+            <option value="ALL">[All Teams]</option>
+            <option value="MULTIPLE">[Multiple Teams]</option>
+            {teamsList.map((t) => (
+              <option key={t} value={t}>[{t}]</option>
+            ))}
+          </select>
+          {selectedTeamFilter === 'MULTIPLE' && (
+            <div className="team-multi-picker-wrapper">
+              <button
+                type="button"
+                className="setting-select team-multi-picker-toggle"
+                onClick={() => setTeamMultiPickerOpen((open) => !open)}
+              >
+                {selectedTeamsMulti.length === 0
+                  ? 'Choose teams…'
+                  : `${selectedTeamsMulti.length} team${selectedTeamsMulti.length > 1 ? 's' : ''} selected`}
+              </button>
+              {teamMultiPickerOpen && (
+                <div className="team-multi-picker-dropdown">
+                  {teamsList.length === 0 ? (
+                    <div className="team-multi-picker-empty">No teams registered yet</div>
+                  ) : (
+                    teamsList.map((t) => (
+                      <label key={t} className="team-multi-picker-option">
+                        <input
+                          type="checkbox"
+                          checked={selectedTeamsMulti.includes(t)}
+                          onChange={() => toggleMultiTeamSelection(t)}
+                        />
+                        {t}
+                      </label>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {selectedTeamFilter === 'MULTIPLE' && selectedTeamsMulti.length === 0 && (
+          <div className="duplicate-name-warning" style={{ marginBottom: "1rem" }}>
+            Select at least one team above — otherwise nothing will show anywhere in the app.
+          </div>
+        )}
+
         {!isNameSaved ? (
           <div className="name-input-container" style={{ marginBottom: "1rem" }}>
             <div className="name-input-section">
@@ -1653,19 +1876,52 @@ function App() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-              <button className="primary" onClick={handleSaveName}>
+              <div className="team-input-wrapper">
+                <input
+                  type="text"
+                  placeholder="Your team"
+                  value={team}
+                  onChange={(e) => setTeam(e.target.value)}
+                  onFocus={() => setTeamSuggestionsOpen(true)}
+                  onBlur={() => setTimeout(() => setTeamSuggestionsOpen(false), 150)}
+                />
+                {teamSuggestionsOpen && teamSuggestions.length > 0 && (
+                  <div className="team-suggestions-dropdown">
+                    {teamSuggestions.map((t) => (
+                      <div
+                        key={t}
+                        className="team-suggestion-item"
+                        onMouseDown={() => {
+                          setTeam(t);
+                          setTeamSuggestionsOpen(false);
+                        }}
+                      >
+                        {t}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button className="primary" onClick={handleSaveName} disabled={isDuplicateName}>
                 Save name
               </button>
             </div>
+            {isDuplicateName && (
+              <div className="duplicate-name-warning">
+                This name is already used by another team member. Please choose a different name.
+              </div>
+            )}
           </div>
         ) : (
           <div className="name-section-container" style={{ marginBottom: "1rem" }}>
             <div className="name-display-row">
               <p><strong>Name:</strong> {name}</p>
-              <button className="secondary" onClick={handleEditName}>Edit Name</button>
+              <p><strong>Team:</strong> {team || '—'}</p>
+              <button className="secondary" onClick={handleEditNameTeam}>Edit Name/Team</button>
             </div>
           </div>
         )}
+
 
         <div className="action-buttons" style={{ marginBottom: "2rem", display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
           <div className="button-row-container" style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
@@ -1838,6 +2094,9 @@ function App() {
           statuses={statuses}
           tomorrowDate={tomorrow}
           nextWorkingDayName={nextWorkDay}
+          members={members}
+          selectedTeam={selectedTeamFilter}
+          selectedTeamsMulti={selectedTeamsMulti}
         />
 
         {/* Version display in bottom left corner of main app */}
@@ -1852,6 +2111,18 @@ function App() {
           onConfigSaved={handleFirebaseConfigSave}
           onClose={() => setShowFirebaseConfig(false)}
           currentConfig={currentFirebaseConfig}
+        />
+      )}
+
+      {showMembersManagement && (
+        <MembersManagement
+          members={members}
+          statuses={statuses}
+          activityLogs={activityLogs}
+          onClose={() => setShowMembersManagement(false)}
+          onDeleteMember={handleDeleteMember}
+          onDeleteStatusEntry={handleDeleteStatusEntry}
+          onRunCleanup={handleRunCleanupNow}
         />
       )}
       </div>

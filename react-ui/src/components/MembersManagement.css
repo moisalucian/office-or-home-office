@@ -1,0 +1,188 @@
+/* Members Management popup - reuses the Firebase Config modal shell (.firebase-config-*) */
+.members-management-modal {
+  width: 560px;
+  max-width: 92vw;
+  position: relative;
+}
+
+.members-management-empty {
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 1rem 0;
+}
+
+.members-management-table {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+}
+
+.members-management-row {
+  display: grid;
+  grid-template-columns: 1.4fr 1.2fr 1.4fr 48px;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.3rem;
+}
+
+.members-management-header-row {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.6rem;
+}
+
+.members-management-body {
+  overflow-y: auto;
+  max-height: 42vh;
+}
+
+.members-management-body .members-management-row:not(:last-child) {
+  border-bottom: 1px solid var(--divider-color);
+}
+
+.mm-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-color);
+}
+
+.mm-active {
+  text-align: center;
+}
+
+.mm-action {
+  text-align: center;
+}
+
+/* Persistent reddish background so the delete action is obvious at a glance, not just on hover */
+.mm-delete-btn {
+  background: var(--caution-bg);
+  border: 1px solid var(--caution-border);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 8px;
+  transition: background 0.2s, border-color 0.2s;
+  line-height: 1;
+}
+
+.mm-delete-btn:hover {
+  background: rgba(244, 67, 54, 0.3);
+  border-color: #f44336;
+}
+
+/* Confirmation dialog nested inside the Members Management modal */
+.mm-confirm-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+}
+
+.mm-confirm-box {
+  background: var(--header-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+  width: 380px;
+  max-width: 85%;
+  text-align: center;
+  box-shadow: 0 8px 32px var(--shadow-color);
+}
+
+.mm-confirm-box p {
+  color: var(--text-color);
+  margin: 0 0 0.75rem 0;
+}
+
+.mm-confirm-note {
+  font-size: 0.85rem;
+  color: var(--text-secondary) !important;
+}
+
+.mm-confirm-actions {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+/* Advanced Cleanup section - deliberately styled as a "caution" zone */
+.mm-cleanup-section {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--caution-border);
+}
+
+.mm-cleanup-title {
+  color: var(--text-error);
+  margin: 0 0 0.4rem 0;
+  font-size: 0.95rem;
+}
+
+.mm-cleanup-hint {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  margin: 0 0 0.75rem 0;
+}
+
+.mm-orphan-list {
+  background: var(--caution-bg);
+  border: 1px solid var(--caution-border);
+  border-radius: 8px;
+  padding: 0.5rem 0.7rem;
+  margin-bottom: 0.75rem;
+}
+
+.mm-orphan-label {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin: 0 0 0.4rem 0;
+}
+
+.mm-orphan-row {
+  padding: 0.3rem;
+}
+
+.mm-cleanup-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mm-cleanup-btn {
+  background: var(--caution-bg);
+  border: 1px solid var(--caution-border);
+  color: var(--text-error);
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.mm-cleanup-btn:hover:not(:disabled) {
+  background: rgba(244, 67, 54, 0.25);
+  border-color: #f44336;
+}
+
+.mm-cleanup-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.mm-cleanup-result {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+

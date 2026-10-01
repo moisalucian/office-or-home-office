@@ -117,8 +117,11 @@ const getLastWorkingDays = (count = 7) => {
   return days.reverse(); // Most recent last
 };
 
-// Clean up logs older than last 7 working days
-const cleanupOldLogs = async () => {
+// Clean up logs older than last 7 working days. Also used for the manual
+// "Run cleanup now" button in Members Management, in addition to the automatic midnight run.
+// Returns the number of removed days.
+export const cleanupOldLogs = async () => {
+  let removedCount = 0;
   try {
     const keepDays = getLastWorkingDays(7);
     const allLogsRef = ref(database, 'activityLogs');
@@ -129,6 +132,7 @@ const cleanupOldLogs = async () => {
         if (!keepDays.includes(dateKey)) {
           const deleteRef = ref(database, `activityLogs/${dateKey}`);
           await remove(deleteRef);
+          removedCount++;
           console.log(`Cleaned up old activity log: ${dateKey}`);
         }
       }
@@ -136,6 +140,7 @@ const cleanupOldLogs = async () => {
   } catch (error) {
     console.error("Error cleaning up old logs:", error);
   }
+  return removedCount;
 };
 
 // Get all activity logs for display

@@ -1,9 +1,13 @@
 import { useState, useEffect } from 'react';
+import { isTeamIncluded } from '../teams';
 import './ActivityLog.css';
 
 const ActivityLog = ({ 
   activityLogs = [], 
   statuses = {}, 
+  members = {},
+  selectedTeam = 'ALL',
+  selectedTeamsMulti = [],
   isWindowMode = false,
   onResetLayout 
 }) => {
@@ -161,14 +165,42 @@ const ActivityLog = ({
     });
     
     // Filter users with actual data in the 7 days
-    const usersWithData = Array.from(allUsers).filter(user => {
+    let usersWithData = Array.from(allUsers).filter(user => {
       return validDateKeys.some(dateKey => {
         const userStatus = statusMatrix[user][dateKey];
         return userStatus && userStatus.status;
       });
     });
+
+    // Filter by the current team selection (ALL/MULTIPLE/specific team)
+    usersWithData = usersWithData.filter(user => isTeamIncluded(members[user]?.team, selectedTeam, selectedTeamsMulti));
     
     return { days, statusMatrix, users: usersWithData.sort() };
+  };
+
+  // Group users by team for the overview table. Divider rows only render for "All Teams"
+  // or "Multiple Teams" (and only when there's more than one group), so the table never
+  // looks broken for a single-team view.
+  const groupUsersByTeam = (usersList) => {
+    const groupingEnabled = selectedTeam === 'ALL' || selectedTeam === 'MULTIPLE';
+    if (!groupingEnabled) {
+      return { groups: [{ team: null, users: usersList }], showDividers: false };
+    }
+
+    const buckets = new Map();
+    usersList.forEach(user => {
+      const userTeam = members[user]?.team || 'Unassigned';
+      if (!buckets.has(userTeam)) buckets.set(userTeam, []);
+      buckets.get(userTeam).push(user);
+    });
+
+    const teamNames = Array.from(buckets.keys())
+      .filter(t => t !== 'Unassigned')
+      .sort((a, b) => a.localeCompare(b));
+    const orderedNames = buckets.has('Unassigned') ? [...teamNames, 'Unassigned'] : teamNames;
+    const groups = orderedNames.map(teamName => ({ team: teamName, users: buckets.get(teamName) }));
+
+    return { groups, showDividers: groups.length > 1 };
   };
 
   const resetLayout = () => {
@@ -183,6 +215,7 @@ const ActivityLog = ({
   };
 
   const { days, statusMatrix, users } = generateStatusMatrix();
+  const { groups, showDividers } = groupUsersByTeam(users);
 
   return (
     <div className={`activity-log ${isWindowMode ? 'window-mode' : 'maximized-mode'}`}>
@@ -201,7 +234,9 @@ const ActivityLog = ({
           <h4><span className="selectable">Last Status - Daily Overview</span></h4>
           <div className="activity-overview-content">
             {users.length === 0 ? (
-              <div className="no-data-message">No users have set status yet.</div>
+              <div className="no-data-message">
+                {selectedTeam === 'ALL' ? 'No users have set status yet.' : 'No users have set status yet for this selection.'}
+              </div>
             ) : (
               <div className="overview-table-container">
                 {/* Fixed header */}
@@ -220,21 +255,30 @@ const ActivityLog = ({
                 
                 {/* Scrollable content */}
                 <div className="overview-table-body">
-                  {users.map(user => (
-                    <div key={user} className="overview-table-row">
-                      <div className="overview-cell user-cell selectable">{user}</div>
-                      {days.map(day => {
-                        const userStatus = statusMatrix[user][day.dateKey];
-                        return (
-                          <div 
-                            key={day.dateKey}
-                            className={`overview-cell status-cell selectable ${userStatus ? `status-${userStatus.status}` : 'status-empty'}`}
-                            title={userStatus ? `${userStatus.time} - ${getStatusText(userStatus.status)}` : 'No status set'}
-                          >
-                            {userStatus ? getStatusIcon(userStatus.status) : '−'}
-                          </div>
-                        );
-                      })}
+                  {groups.map(group => (
+                    <div key={group.team || 'single-group'} className="overview-team-group">
+                      {showDividers && (
+                        <div className="overview-team-divider">
+                          <span className="overview-team-divider-label selectable">{group.team}</span>
+                        </div>
+                      )}
+                      {group.users.map(user => (
+                        <div key={user} className="overview-table-row">
+                          <div className="overview-cell user-cell selectable">{user}</div>
+                          {days.map(day => {
+                            const userStatus = statusMatrix[user][day.dateKey];
+                            return (
+                              <div 
+                                key={day.dateKey}
+                                className={`overview-cell status-cell selectable ${userStatus ? `status-${userStatus.status}` : 'status-empty'}`}
+                                title={userStatus ? `${userStatus.time} - ${getStatusText(userStatus.status)}` : 'No status set'}
+                              >
+                                {userStatus ? getStatusIcon(userStatus.status) : '−'}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
@@ -293,25 +337,42 @@ const ActivityLog = ({
         >
           <h4><span className="selectable">Past 7 Days Activity History</span></h4>
           <div className="activity-history-content">
-            {activityLogs.length === 0 ? (
-              <div className="no-data-message">No activity recorded yet. Status changes will appear here.</div>
-            ) : (
-              <div className="activity-history-scrollable scroll-no-drag">
-                {activityLogs.map((dayLog, _dayIndex) => (
-                  <div key={dayLog.date} className="activity-day">
-                    <h5 className="activity-day-header selectable">{dayLog.dayName}</h5>
-                    {dayLog.entries.map((entry, entryIndex) => (
-                      <div key={entryIndex} className="activity-entry">
-                        <span className="activity-time selectable">{entry.time}</span>
-                        <span className={`activity-message selectable ${entry.colorClass}`}>
-                          {entry.message}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
+            {(() => {
+              const filteredLogs = selectedTeam === 'ALL'
+                ? activityLogs
+                : activityLogs
+                    .map(dayLog => ({
+                      ...dayLog,
+                      entries: dayLog.entries.filter(entry => isTeamIncluded(members[entry.user]?.team, selectedTeam, selectedTeamsMulti))
+                    }))
+                    .filter(dayLog => dayLog.entries.length > 0);
+
+              if (activityLogs.length === 0) {
+                return <div className="no-data-message">No activity recorded yet. Status changes will appear here.</div>;
+              }
+
+              if (filteredLogs.length === 0) {
+                return <div className="no-data-message">No activity recorded yet for this selection.</div>;
+              }
+
+              return (
+                <div className="activity-history-scrollable scroll-no-drag">
+                  {filteredLogs.map((dayLog) => (
+                    <div key={dayLog.date} className="activity-day">
+                      <h5 className="activity-day-header selectable">{dayLog.dayName}</h5>
+                      {dayLog.entries.map((entry, entryIndex) => (
+                        <div key={entryIndex} className="activity-entry">
+                          <span className="activity-time selectable">{entry.time}</span>
+                          <span className={`activity-message selectable ${entry.colorClass}`}>
+                            {entry.message}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

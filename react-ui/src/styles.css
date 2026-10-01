@@ -26,6 +26,9 @@
   --scrollbar-thumb-hover: #777;
   --divider-color: #444;
   --shadow-color: rgba(0, 0, 0, 0.4);
+  --text-error: #ff6b6b;
+  --caution-bg: rgba(244, 67, 54, 0.12);
+  --caution-border: rgba(244, 67, 54, 0.4);
 }
 
 [data-theme="light"] {
@@ -56,6 +59,9 @@
   --scrollbar-thumb-hover: #a0a0a0;
   --divider-color: #ddd;
   --shadow-color: rgba(0, 0, 0, 0.2);
+  --text-error: #d32f2f;
+  --caution-bg: rgba(211, 47, 47, 0.08);
+  --caution-border: rgba(211, 47, 47, 0.35);
 }
 
 html, body {
@@ -340,6 +346,12 @@ button.primary:hover {
   background-color: #0056b3;
 }
 
+button.primary:disabled {
+  background-color: #555;
+  color: #aaa;
+  cursor: not-allowed;
+}
+
 button.secondary {
   background-color: #555;
   color: white;
@@ -600,6 +612,145 @@ button.danger:hover {
   justify-content: center; /* Center the name input section */
   gap: 1rem;
   margin-bottom: 1rem;
+}
+
+/* Team filter dropdown ("Dashboard for Team(s):") */
+.team-filter-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+}
+
+.team-filter-label {
+  color: var(--text-color);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.team-filter-select {
+  min-width: 160px;
+  text-align: left;
+  text-align-last: left;
+}
+
+.team-filter-select option {
+  text-align: left;
+}
+
+
+/* "Multiple Teams" secondary picker - appears to the right of the dropdown */
+.team-multi-picker-wrapper {
+  position: relative;
+  display: inline-block;
+}
+
+.team-multi-picker-toggle {
+  min-width: 160px;
+  text-align: left;
+}
+
+.team-multi-picker-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 200px;
+  max-height: 6.6rem; /* ~3 rows visible, scroll for more */
+  overflow-y: auto;
+  background-color: var(--input-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px var(--shadow-color);
+  z-index: 1200;
+  padding: 0.3rem 0;
+}
+
+.team-multi-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.7rem;
+  color: var(--text-color);
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 0.95rem;
+}
+
+.team-multi-picker-option input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: #007bff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.team-multi-picker-option:hover {
+  background-color: var(--button-hover-bg);
+}
+
+.team-multi-picker-empty {
+  padding: 0.5rem 0.7rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+/* "Caution zone" settings styling - Members Management and other destructive actions */
+/* Extra specificity needed to beat the broad `.container span { color: var(--text-color) !important }` rule */
+.container .caution-label {
+  color: var(--text-error) !important;
+}
+
+button.caution-button,
+.caution-button {
+  border: 1px solid var(--caution-border);
+  background: var(--caution-bg);
+}
+
+.caution-button:hover {
+  background: rgba(244, 67, 54, 0.25);
+  border-color: #f44336;
+}
+
+/* Team input + suggestions dropdown (used on initial setup / edit) */
+.team-input-wrapper {
+  position: relative;
+  display: inline-block;
+}
+
+.team-suggestions-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 200px;
+  max-height: 6.6rem; /* ~3 rows visible, scroll for more */
+  overflow-y: auto;
+  background-color: var(--input-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px var(--shadow-color);
+  z-index: 1200;
+}
+
+.team-suggestion-item {
+  padding: 0.45rem 0.7rem;
+  text-align: center;
+  color: var(--text-color);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-suggestion-item:hover {
+  background-color: var(--button-hover-bg);
+}
+
+.duplicate-name-warning {
+  color: #f44336;
+  font-size: 0.85rem;
+  text-align: center;
+  margin-top: 0.4rem;
 }
 
 .window-controls {
