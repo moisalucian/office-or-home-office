@@ -21,5 +21,15 @@ function updatePackageJson(version) {
   console.log(`Updated package.json version to ${version}`);
 }
 
+function updatePackageLock(version) {
+  const lockPath = path.resolve(__dirname, 'package-lock.json');
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  lock.version = version;
+  if (lock.packages?.['']) lock.packages[''].version = version;
+  fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n');
+  console.log(`Updated package-lock.json version to ${version}`);
+}
+
 const version = getLatestTag();
 updatePackageJson(version);
+updatePackageLock(version);

@@ -1,0 +1,492 @@
+.planning-panel {
+  --planner-office: #4caf50;
+  --planner-home: #f44336;
+  --planner-unsure: #ffb300;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  color: var(--text-color);
+  background: var(--container-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--container-border-radius, 16px);
+  padding: 1.65rem 1.25rem 1.25rem;
+  box-shadow: 0 10px 30px var(--shadow-color);
+  overflow-y: auto;
+}
+
+.planning-panel button,
+.planning-panel select,
+.planning-panel input {
+  font: inherit;
+}
+
+.planner-toolbar,
+.planner-default-toggle {
+  display: flex;
+  align-items: center;
+}
+
+.planning-panel-header {
+  margin-bottom: 1.25rem;
+  text-align: center;
+}
+
+.planning-panel-header h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.45rem;
+}
+
+.planning-subtitle,
+.planner-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.planning-subtitle {
+  max-width: 420px;
+  margin: 0 auto;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.planner-overview-trigger,
+.planner-period-controls button,
+.planner-view-switch button,
+.planner-cell-action {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--control-button-text);
+  background: var(--control-button-bg);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.planner-overview-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-width: 210px;
+  padding: 0.75rem 1.1rem;
+  white-space: nowrap;
+}
+
+.planner-overview-trigger:hover,
+.planner-period-controls button:hover,
+.planner-view-switch button:hover,
+.planner-cell-action:hover {
+  background: var(--control-button-hover);
+  border-color: var(--border-hover-color);
+}
+
+.planner-toolbar {
+  justify-content: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  padding: 0.65rem;
+  margin-bottom: 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--status-bg);
+}
+
+.planner-view-switch {
+  display: flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--container-bg);
+}
+
+.planner-view-switch button {
+  padding: 0.42rem 0.75rem;
+  border: 0;
+  background: transparent;
+}
+
+.planner-view-switch button.active {
+  background: var(--planner-home);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(33, 150, 243, 0.3);
+}
+
+.planner-period-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-width: min(100%, 360px);
+}
+
+.planner-period-controls strong {
+  min-width: 120px;
+  flex: 1;
+  font-size: 0.86rem;
+  text-align: center;
+}
+
+.planner-period-controls button {
+  min-width: 34px;
+  min-height: 32px;
+  padding: 0.25rem 0.55rem;
+  font-size: 1.05rem;
+}
+
+.planner-period-controls .planner-today-button {
+  margin-left: 0.35rem;
+  font-size: 0.75rem;
+}
+
+.planner-week-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.planner-date-slot {
+  position: relative;
+  min-width: 0;
+}
+
+.planner-date-slot.has-popover {
+  z-index: 10;
+}
+
+.planner-date-cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  min-height: 72px;
+  box-sizing: border-box;
+  padding: 0.55rem 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  color: var(--text-color);
+  background: var(--status-bg);
+  overflow: visible;
+  width: 100%;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.planner-date-cell.is-editable:hover {
+  z-index: 1;
+  border-color: var(--border-hover-color);
+  transform: translateY(-2px);
+}
+
+.planner-date-cell.is-selected {
+  border-color: var(--planner-home);
+  box-shadow: 0 0 0 2px rgba(33, 150, 243, 0.18);
+}
+
+.planner-date-cell.is-current-day {
+  border: 2px solid #2196f3 !important;
+  background: rgba(33, 150, 243, 0.15);
+  box-shadow: 0 0 8px rgba(33, 150, 243, 0.4);
+}
+
+.planner-date-cell.is-locked {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+.planner-date-cell.is-outside-month {
+  opacity: 0.28;
+}
+
+.planner-cell-actions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border: 2px solid #2196f3;
+  border-radius: 10px;
+  background: rgba(33, 150, 243, 0.15);
+  box-shadow: 0 0 10px rgba(33, 150, 243, 0.3), 0 8px 22px var(--shadow-color);
+  transform: translateX(-50%);
+}
+
+.planner-cell-action {
+  display: flex;
+  width: 38px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 1.1rem;
+}
+
+.planner-cell-action.planner-status-yes:hover {
+  border-color: var(--planner-office);
+  background: color-mix(in srgb, var(--planner-office) 30%, var(--container-bg));
+}
+
+.planner-cell-action.planner-status-no:hover {
+  border-color: var(--planner-home);
+  background: color-mix(in srgb, var(--planner-home) 30%, var(--container-bg));
+}
+
+.planner-cell-action.planner-status-undecided:hover {
+  border-color: var(--planner-unsure);
+  background: color-mix(in srgb, var(--planner-unsure) 30%, var(--container-bg));
+}
+
+.planner-cell-day {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  color: var(--text-secondary);
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.planner-cell-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 8px;
+  font-size: 1.45rem;
+}
+
+.planner-date-cell.is-compact {
+  min-height: 78px;
+}
+
+.planner-date-cell.is-compact .planner-cell-icon {
+  font-size: 1.5rem;
+}
+
+.planner-date-cell.planner-status-yes {
+  background: color-mix(in srgb, var(--planner-office) 16%, var(--status-bg));
+}
+
+.planner-date-cell.planner-status-no {
+  background: color-mix(in srgb, var(--planner-home) 16%, var(--status-bg));
+}
+
+.planner-date-cell.planner-status-undecided {
+  background: color-mix(in srgb, var(--planner-unsure) 14%, var(--status-bg));
+}
+
+.planner-recurring-mark {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  bottom: auto;
+  display: inline-flex;
+  width: 17px;
+  height: 17px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #90caf9;
+  background: rgba(33, 150, 243, 0.28);
+  border: 1px solid rgba(100, 181, 246, 0.75);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.planner-saving-dot {
+  position: absolute;
+  right: 0.38rem;
+  bottom: 0.35rem;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--planner-home);
+  animation: planner-pulse 700ms ease-in-out infinite alternate;
+}
+
+@keyframes planner-pulse {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+.planner-month-weekdays,
+.planner-month-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(52px, 62px));
+  justify-content: center;
+  gap: 0.35rem;
+}
+
+.planner-month-weekdays {
+  margin-bottom: 0.35rem;
+}
+
+.planner-month-weekdays span {
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.planner-month-grid .planner-date-cell {
+  height: 62px;
+  min-height: 62px;
+  width: 100%;
+}
+
+.planner-month-grid .planner-cell-icon {
+  font-size: 1.2rem;
+}
+
+.planner-period-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.planner-hint {
+  margin: 0.8rem auto 0;
+  font-size: 0.7rem;
+  text-align: center;
+}
+
+.planner-recurring-section {
+  margin-top: 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--status-bg);
+}
+
+.planner-overview-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: auto;
+  padding: 1.25rem 0 1rem;
+}
+
+.planner-recurring-section summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.8rem 0.9rem;
+  font-size: 0.86rem;
+  font-weight: 750;
+  cursor: pointer;
+  list-style: none;
+}
+
+.planner-recurring-section summary::-webkit-details-marker { display: none; }
+
+.planner-enabled-pill {
+  padding: 0.18rem 0.48rem;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--control-button-bg);
+  font-size: 0.66rem;
+}
+
+.planner-enabled-pill.enabled {
+  color: #fff;
+  background: var(--planner-office);
+}
+
+.planner-recurring-content {
+  padding: 0.15rem 0.9rem 0.9rem;
+  border-top: 1px solid var(--divider-color);
+}
+
+.planner-default-toggle {
+  gap: 0.6rem;
+  padding: 0.8rem 0;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.planner-default-toggle input {
+  position: absolute;
+  opacity: 0;
+}
+
+.planner-toggle-track {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--toggle-bg);
+  transition: background 150ms ease;
+}
+
+.planner-toggle-track span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--toggle-handle);
+  transition: transform 150ms ease;
+}
+
+.planner-default-toggle input:checked + .planner-toggle-track {
+  background: var(--toggle-bg-active);
+}
+
+.planner-default-toggle input:checked + .planner-toggle-track span {
+  transform: translateX(16px);
+}
+
+.planner-default-toggle input:focus-visible + .planner-toggle-track {
+  outline: 2px solid var(--planner-home);
+  outline-offset: 2px;
+}
+
+.planner-default-days {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.planner-default-days label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.planner-default-days select {
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  padding: 0.45rem 0.3rem;
+  color: var(--text-color);
+  background: var(--input-bg);
+}
+
+@media (max-width: 640px) {
+  .planning-panel { padding: 0.85rem; }
+  .planner-toolbar { align-items: stretch; flex-direction: column; }
+  .planner-period-controls { justify-content: space-between; flex-wrap: wrap; }
+  .planner-period-controls strong { min-width: 0; flex: 1; }
+  .planner-period-controls .planner-today-button {
+    width: 100%;
+    margin-left: 0;
+  }
+  .planner-week-grid { grid-template-columns: repeat(5, minmax(54px, 1fr)); overflow-x: auto; }
+  .planner-date-cell.is-compact { min-height: 78px; }
+  .planner-month-grid .planner-date-cell { height: 58px; min-height: 58px; padding: 0.35rem 0.15rem; }
+  .planner-month-grid .planner-cell-icon { font-size: 1rem; }
+  .planner-date-slot:nth-child(7n + 1) .planner-cell-actions { left: 0; transform: none; }
+  .planner-date-slot:nth-child(7n) .planner-cell-actions { right: 0; left: auto; transform: none; }
+  .planner-default-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -5,6 +5,19 @@ const { exec } = require('child_process');
 const https = require('https');
 const os = require('os');
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+}
+
 // Helper function to safely send IPC messages to window
 function safeWindowSend(window, channel, data) {
   if (window && !window.isDestroyed() && window.webContents && !window.webContents.isDestroyed()) {
@@ -27,9 +40,57 @@ const isShowAfterUpdate = process.argv.includes('--show-after-update');
 
 let popupWindowRef = null;
 let sidebarWindowRef = null;
+let plannerWindowRef = null;
+let teamPlannerWindowRef = null;
 let tray = null;
 let win;
-let windowState = { maximized: false, sidebarWasOpen: false }; // Track window state for tray double-click
+let windowState = { maximized: false, sidebarWasOpen: false, plannerWasOpen: false }; // Track window state for tray double-click
+
+const DEV_RENDERER_URL = 'http://localhost:5173';
+const ALLOWED_EXTERNAL_HOSTS = new Set(['github.com']);
+
+function isAllowedAppUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (process.env.NODE_ENV === 'development') {
+      return parsed.origin === DEV_RENDERER_URL;
+    }
+    if (parsed.protocol !== 'file:') return false;
+    const resolved = path.resolve(decodeURIComponent(parsed.pathname).replace(/^\/([A-Za-z]:)/, '$1'));
+    const electronRoot = path.resolve(__dirname);
+    return resolved === path.join(electronRoot, 'dist', 'index.html')
+      || resolved === path.join(electronRoot, 'popup.html');
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedExternalUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || !ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname)) {
+      return false;
+    }
+    return parsed.pathname === '/moisalucian/office-or-home-office/releases/latest'
+      || /^\/moisalucian\/office-or-home-office\/releases\/download\/v[^/]+\/[^/]+$/.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function secureBrowserWindow(browserWindow) {
+  browserWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url)) {
+      shell.openExternal(url).catch((error) => {
+        console.error('Could not open external URL:', error);
+      });
+    }
+    return { action: 'deny' };
+  });
+  browserWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppUrl(url)) event.preventDefault();
+  });
+}
 
 // Simple settings storage using JSON file
 const settingsPath = path.join(app.getPath('userData'), 'settings.json');
@@ -58,30 +119,37 @@ function saveSetting(key, value) {
 // Auto-update functionality (CUSTOM SYSTEM)
 
 
-async function downloadFile(url, dest, win) {
+async function downloadFile(url, dest, win, expectedSha256 = null) {
   return new Promise((resolve, reject) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.protocol !== 'https:') {
+      reject(new Error('Update downloads must use HTTPS'));
+      return;
+    }
     // Clean up any previous file
     try { if (fs.existsSync(dest)) fs.unlinkSync(dest); } catch (e) {}
 
     const tempDest = dest + '.download';
     try { if (fs.existsSync(tempDest)) fs.unlinkSync(tempDest); } catch (e) {}
 
-    const file = fs.createWriteStream(tempDest);
     let downloadError = null;
     let total = 0;
     let downloaded = 0;
     let cancelled = false;
 
     const request = https.get(url, (response) => {
-      if (response.statusCode === 302 || response.statusCode === 301) {
+      if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
         // Handle redirect
-        return downloadFile(response.headers.location, dest, win).then(resolve).catch(reject);
+        response.resume();
+        const redirectUrl = new URL(response.headers.location, url).toString();
+        return downloadFile(redirectUrl, dest, win, expectedSha256).then(resolve).catch(reject);
       }
       if (response.statusCode !== 200) {
         reject(new Error(`Failed to download: HTTP Status ${response.statusCode}`));
         return;
       }
 
+      const file = fs.createWriteStream(tempDest);
       total = parseInt(response.headers['content-length'], 10) || 0;
 
       // Store download context for cancellation
@@ -116,13 +184,58 @@ async function downloadFile(url, dest, win) {
       });
 
       response.pipe(file);
-    });
 
-    file.on('error', (err) => {
-      downloadError = err;
-      currentDownload = null; // Clear download tracking
-      try { fs.unlinkSync(tempDest); } catch (e) {}
-      reject(err);
+      file.on('error', (err) => {
+        downloadError = err;
+        currentDownload = null;
+        try { fs.unlinkSync(tempDest); } catch (e) {}
+        reject(err);
+      });
+
+      file.on('finish', () => {
+        file.close((closeErr) => {
+          if (closeErr) {
+            try { fs.unlinkSync(tempDest); } catch (e) {}
+            reject(closeErr);
+            return;
+          }
+          fs.stat(tempDest, (statErr, stats) => {
+            if (statErr) {
+              try { fs.unlinkSync(tempDest); } catch (e) {}
+              reject(statErr);
+              return;
+            }
+            if (total && stats.size !== total) {
+              try { fs.unlinkSync(tempDest); } catch (e) {}
+              reject(new Error(`Downloaded file size mismatch. Expected ${total}, got ${stats.size}.`));
+              return;
+            }
+            try {
+              if (path.extname(dest).toLowerCase() === '.zip') {
+                const AdmZip = require('adm-zip');
+                const entries = new AdmZip(tempDest).getEntries();
+                if (entries.length === 0) throw new Error('Downloaded ZIP is empty.');
+              }
+              if (expectedSha256) {
+                const crypto = require('crypto');
+                const actualSha256 = crypto.createHash('sha256')
+                  .update(fs.readFileSync(tempDest))
+                  .digest('hex');
+                if (actualSha256 !== expectedSha256.toLowerCase()) {
+                  throw new Error(`Downloaded file checksum mismatch. Expected ${expectedSha256}, got ${actualSha256}.`);
+                }
+              }
+              fs.renameSync(tempDest, dest);
+              currentDownload = null;
+              resolve();
+            } catch (zipVerifyError) {
+              currentDownload = null;
+              try { fs.unlinkSync(tempDest); } catch (e) {}
+              reject(new Error(`Downloaded file verification failed: ${zipVerifyError.message}`));
+            }
+          });
+        });
+      });
     });
 
     request.on('error', (err) => {
@@ -132,45 +245,6 @@ async function downloadFile(url, dest, win) {
       reject(err);
     });
 
-    file.on('finish', () => {
-      file.close((closeErr) => {
-        if (closeErr) {
-          downloadError = closeErr;
-          try { fs.unlinkSync(tempDest); } catch (e) {}
-          reject(closeErr);
-          return;
-        }
-        // Check file size and zip integrity
-        fs.stat(tempDest, (statErr, stats) => {
-          if (statErr) {
-            downloadError = statErr;
-            try { fs.unlinkSync(tempDest); } catch (e) {}
-            reject(statErr);
-            return;
-          }
-          if (total && stats.size !== total) {
-            downloadError = new Error(`Downloaded file size mismatch. Expected ${total}, got ${stats.size}.`);
-            try { fs.unlinkSync(tempDest); } catch (e) {}
-            reject(downloadError);
-            return;
-          }
-          try {
-            const AdmZip = require('adm-zip');
-            const zipTest = new AdmZip(tempDest);
-            const entries = zipTest.getEntries();
-            if (entries.length === 0) throw new Error('Downloaded ZIP file is empty or contains no entries.');
-            // Move temp file to final destination
-            fs.renameSync(tempDest, dest);
-            currentDownload = null; // Clear download tracking
-            resolve();
-          } catch (zipVerifyError) {
-            currentDownload = null; // Clear download tracking
-            try { fs.unlinkSync(tempDest); } catch (e) {}
-            reject(new Error(`Downloaded file verification failed: ${zipVerifyError.message}. The file might be corrupted or incomplete.`));
-          }
-        });
-      });
-    });
   });
 }
 
@@ -256,8 +330,17 @@ async function extractAndInstallUpdate(filePath, winRef, version) {
           let extractedCount = 0;
           
           for (const entry of entries) {
+            const normalizedEntryName = path.normalize(entry.entryName);
+            const resolvedEntryPath = path.resolve(extractPath, normalizedEntryName);
+            if (
+              path.isAbsolute(normalizedEntryName)
+              || resolvedEntryPath !== extractPath
+              && !resolvedEntryPath.startsWith(`${extractPath}${path.sep}`)
+            ) {
+              throw new Error(`Unsafe update archive path: ${entry.entryName}`);
+            }
             if (!entry.isDirectory) {
-              const entryPath = path.join(extractPath, entry.entryName);
+              const entryPath = resolvedEntryPath;
               const entryDir = path.dirname(entryPath);
               
               // Create directory if it doesn't exist
@@ -292,7 +375,7 @@ async function extractAndInstallUpdate(filePath, winRef, version) {
               }
             } else {
               // Create directory
-              const dirPath = path.join(extractPath, entry.entryName);
+              const dirPath = resolvedEntryPath;
               if (!fs.existsSync(dirPath)) {
                 fs.mkdirSync(dirPath, { recursive: true });
               }
@@ -387,8 +470,148 @@ function copyRecursiveSync(src, dest) {
 let updateSidebarPosition; // Store reference to the listener function
 let isUpdatingSidebarPosition = false; // Flag to prevent circular updates
 let lastMainBounds = null; // Store last main window bounds to prevent unnecessary updates
+const PANEL_GAP = 5;
+const DEFAULT_NORMAL_MAIN_WIDTH = 650;
+const DEFAULT_NORMAL_PANEL_WIDTH = 350;
+const MIN_NORMAL_PANEL_WIDTH = 280;
+let isTransitioningPanelMode = false;
+let sidebarPositioningTimer = null;
+let plannerPositioningTimer = null;
 
-function createSidebarWindow() {
+function getProfileLayoutKey() {
+  const profile = getSettings().profile;
+  if (!profile) return 'default';
+  return profile.identityKey || `${profile.name || ''}__${profile.team || ''}` || 'default';
+}
+
+function getNormalWindowLayout() {
+  const settings = getSettings();
+  const profileLayouts = settings.windowLayouts || {};
+  return profileLayouts[getProfileLayoutKey()] || {};
+}
+
+function saveNormalWindowLayout(layout) {
+  const settings = getSettings();
+  const profileLayouts = { ...(settings.windowLayouts || {}) };
+  const key = getProfileLayoutKey();
+  profileLayouts[key] = { ...(profileLayouts[key] || {}), ...layout };
+  saveSetting('windowLayouts', profileLayouts);
+}
+
+function getNormalPanelWidths() {
+  const layout = getNormalWindowLayout();
+  return {
+    sidebar: Number(layout.sidebarWidth) || DEFAULT_NORMAL_PANEL_WIDTH,
+    planner: Number(layout.plannerWidth) || DEFAULT_NORMAL_PANEL_WIDTH
+  };
+}
+
+function getFittedNormalBounds() {
+  const display = screen.getDisplayMatching(win.getBounds());
+  const workArea = display.workArea;
+  const widths = getNormalPanelWidths();
+  const openPanelCount = Number(windowState.sidebarWasOpen) + Number(windowState.plannerWasOpen);
+  let mainWidth = openPanelCount === 2 ? DEFAULT_NORMAL_MAIN_WIDTH : Math.min(940, DEFAULT_NORMAL_MAIN_WIDTH + 290);
+  let totalWidth = mainWidth + (windowState.sidebarWasOpen ? widths.sidebar : 0)
+    + (windowState.plannerWasOpen ? widths.planner : 0) + (openPanelCount * PANEL_GAP);
+
+  if (totalWidth > workArea.width) {
+    const availablePanelWidth = Math.max(
+      MIN_NORMAL_PANEL_WIDTH * openPanelCount,
+      workArea.width - mainWidth - (openPanelCount * PANEL_GAP)
+    );
+    const requestedPanelWidth = widths.sidebar + widths.planner;
+    if (openPanelCount === 2) {
+      const scale = availablePanelWidth / requestedPanelWidth;
+      widths.sidebar = Math.max(MIN_NORMAL_PANEL_WIDTH, Math.floor(widths.sidebar * scale));
+      widths.planner = Math.max(MIN_NORMAL_PANEL_WIDTH, Math.floor(widths.planner * scale));
+    } else if (openPanelCount === 1) {
+      const panelWidth = Math.max(MIN_NORMAL_PANEL_WIDTH, availablePanelWidth);
+      if (windowState.sidebarWasOpen) widths.sidebar = panelWidth;
+      if (windowState.plannerWasOpen) widths.planner = panelWidth;
+    }
+    totalWidth = mainWidth + (windowState.sidebarWasOpen ? widths.sidebar : 0)
+      + (windowState.plannerWasOpen ? widths.planner : 0) + (openPanelCount * PANEL_GAP);
+    if (totalWidth > workArea.width) mainWidth -= totalWidth - workArea.width;
+  }
+
+  const height = Math.min(win.getBounds().height, workArea.height);
+  return {
+    main: {
+      x: workArea.x + Math.max(0, Math.round(
+        (workArea.width - mainWidth - (windowState.sidebarWasOpen ? widths.sidebar : 0)
+          - (windowState.plannerWasOpen ? widths.planner : 0) - (openPanelCount * PANEL_GAP)) / 2
+      )) + (windowState.sidebarWasOpen ? widths.sidebar + PANEL_GAP : 0),
+      y: workArea.y + Math.max(0, Math.round((workArea.height - height) / 2)),
+      width: mainWidth,
+      height
+    },
+    widths
+  };
+}
+
+function applyNormalWindowLayout() {
+  if (!win || win.isDestroyed() || win.isMaximized()) return null;
+  const layout = getFittedNormalBounds();
+  win.setBounds(layout.main);
+  positionSatellitePanels(layout.widths);
+  return layout.widths;
+}
+
+function finishSatellitePositioningAfterEvents(sidebar, planner) {
+  if (sidebar) {
+    isUpdatingSidebarPosition = true;
+    clearTimeout(sidebarPositioningTimer);
+    sidebarPositioningTimer = setTimeout(() => {
+      isUpdatingSidebarPosition = false;
+    }, 100);
+  }
+  if (planner) {
+    isUpdatingPlannerPosition = true;
+    clearTimeout(plannerPositioningTimer);
+    plannerPositioningTimer = setTimeout(() => {
+      isUpdatingPlannerPosition = false;
+    }, 100);
+  }
+}
+
+function positionSatellitePanels(widthsOverride = null) {
+  if (!win || win.isDestroyed() || win.isMaximized()) return;
+  const bounds = win.getBounds();
+  const widths = widthsOverride || getNormalPanelWidths();
+  lastMainBounds = { ...bounds };
+  lastMainBoundsForPlanner = { ...bounds };
+  const hasSidebar = Boolean(sidebarWindowRef && !sidebarWindowRef.isDestroyed());
+  const hasPlanner = Boolean(plannerWindowRef && !plannerWindowRef.isDestroyed());
+  finishSatellitePositioningAfterEvents(hasSidebar, hasPlanner);
+
+  if (hasSidebar) {
+    sidebarWindowRef.setBounds({
+      x: bounds.x - widths.sidebar - PANEL_GAP,
+      y: bounds.y,
+      width: widths.sidebar,
+      height: bounds.height
+    });
+  }
+  if (hasPlanner) {
+    plannerWindowRef.setBounds({
+      x: bounds.x + bounds.width + PANEL_GAP,
+      y: bounds.y,
+      width: widths.planner,
+      height: bounds.height
+    });
+  }
+}
+
+function restoreVisibleSatellitePanels() {
+  if (!win || win.isDestroyed() || win.isMaximized() || !win.isVisible()) return;
+  applyPanelState({
+    sidebar: windowState.sidebarWasOpen,
+    planner: windowState.plannerWasOpen
+  });
+}
+
+function createSidebarWindow(shouldShow = false) {
   if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
     return; // Already exists
   }
@@ -399,15 +622,19 @@ function createSidebarWindow() {
   }
 
   const mainBounds = win.getBounds();
+  const panelWidths = getNormalPanelWidths();
   
   sidebarWindowRef = new BrowserWindow({
-    width: 650, // Increased from 550 to 650 for full 7-day table viewing
+    width: panelWidths.sidebar,
     height: mainBounds.height,
-    x: mainBounds.x - 655, // Adjusted gap to 5px from main window (650 + 5)
+    x: mainBounds.x - panelWidths.sidebar - PANEL_GAP,
     y: mainBounds.y,
     frame: false,
     transparent: true,
-    resizable: false,
+    hasShadow: false,
+    resizable: true,
+    minWidth: MIN_NORMAL_PANEL_WIDTH,
+    maxWidth: 650,
     alwaysOnTop: false,
     skipTaskbar: true,
     parent: win, // Make it a child of main window
@@ -419,13 +646,30 @@ function createSidebarWindow() {
       preload: path.join(__dirname, 'preload.js'),
     },
   });
+  secureBrowserWindow(sidebarWindowRef);
+  sidebarWindowRef.on('resized', () => {
+    if (!sidebarWindowRef || sidebarWindowRef.isDestroyed() || isUpdatingSidebarPosition) return;
+    const bounds = sidebarWindowRef.getBounds();
+    const width = Math.max(MIN_NORMAL_PANEL_WIDTH, Math.min(650, bounds.width));
+    saveNormalWindowLayout({ sidebarWidth: width });
+    if (win && !win.isDestroyed() && !win.isMaximized()) {
+      positionSatellitePanels();
+    }
+  });
 
   // Load the sidebar content and show when ready
   if (process.env.NODE_ENV === 'development') {
     sidebarWindowRef.loadURL('http://localhost:5173#sidebar');
     // Show immediately after DOM is ready to reduce perceived loading time
     sidebarWindowRef.webContents.once('dom-ready', () => {
-      if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
+      if (
+        shouldShow
+        && sidebarWindowRef
+        && !sidebarWindowRef.isDestroyed()
+        && win
+        && win.isVisible()
+        && !win.isMaximized()
+      ) {
         sidebarWindowRef.show();
       }
     });
@@ -437,7 +681,14 @@ function createSidebarWindow() {
       sidebarWindowRef.loadFile(indexPath, { hash: 'sidebar' });
       // Show when ready in production too
       sidebarWindowRef.webContents.once('dom-ready', () => {
-        if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
+        if (
+          shouldShow
+          && sidebarWindowRef
+          && !sidebarWindowRef.isDestroyed()
+          && win
+          && win.isVisible()
+          && !win.isMaximized()
+        ) {
           sidebarWindowRef.show();
         }
       });
@@ -482,14 +733,13 @@ function createSidebarWindow() {
       lastMainBounds = { ...mainBounds }; // Store current bounds
       
       sidebarWindowRef.setBounds({
-        x: mainBounds.x - 655, // Keep 5px gap on the LEFT side (650 + 5)
+        x: mainBounds.x - getNormalPanelWidths().sidebar - PANEL_GAP,
         y: mainBounds.y,
-        width: 650, // Fixed width
+        width: getNormalPanelWidths().sidebar,
         height: mainBounds.height
       });
       
-      // Reset flag immediately - no delays
-      isUpdatingSidebarPosition = false;
+      finishSatellitePositioningAfterEvents(true, false);
     }
   };
 
@@ -503,7 +753,7 @@ function createSidebarWindow() {
     
     if (sidebarWindowRef && !sidebarWindowRef.isDestroyed() && win && !win.isDestroyed()) {
       const sidebarBounds = sidebarWindowRef.getBounds();
-      const expectedMainX = sidebarBounds.x + 655; // sidebar width + gap
+      const expectedMainX = sidebarBounds.x + sidebarBounds.width + PANEL_GAP;
       const mainBounds = win.getBounds();
       
       // Only move main window if the sidebar was actually dragged by user
@@ -516,10 +766,7 @@ function createSidebarWindow() {
           width: mainBounds.width,
           height: mainBounds.height
         });
-        // Use nextTick instead of setTimeout for more reliable timing
-        process.nextTick(() => {
-          isUpdatingSidebarPosition = false;
-        });
+        finishSatellitePositioningAfterEvents(true, false);
       }
     }
   });
@@ -540,19 +787,229 @@ function createSidebarWindow() {
   });
 }
 
+let updatePlannerPosition;
+let isUpdatingPlannerPosition = false;
+let lastMainBoundsForPlanner = null;
+
+function createPlannerWindow(shouldShow = false) {
+  if (plannerWindowRef && !plannerWindowRef.isDestroyed()) {
+    return;
+  }
+
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+
+  const mainBounds = win.getBounds();
+  const panelWidths = getNormalPanelWidths();
+  plannerWindowRef = new BrowserWindow({
+    width: panelWidths.planner,
+    height: mainBounds.height,
+    x: mainBounds.x + mainBounds.width + PANEL_GAP,
+    y: mainBounds.y,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: true,
+    minWidth: MIN_NORMAL_PANEL_WIDTH,
+    maxWidth: 650,
+    alwaysOnTop: false,
+    skipTaskbar: true,
+    parent: win,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.js'),
+    },
+  });
+  secureBrowserWindow(plannerWindowRef);
+  plannerWindowRef.on('resized', () => {
+    if (!plannerWindowRef || plannerWindowRef.isDestroyed() || isUpdatingPlannerPosition) return;
+    const bounds = plannerWindowRef.getBounds();
+    const width = Math.max(MIN_NORMAL_PANEL_WIDTH, Math.min(650, bounds.width));
+    saveNormalWindowLayout({ plannerWidth: width });
+    if (win && !win.isDestroyed() && !win.isMaximized()) {
+      positionSatellitePanels();
+    }
+  });
+
+  const showWhenReady = () => {
+    if (
+      shouldShow
+      && plannerWindowRef
+      && !plannerWindowRef.isDestroyed()
+      && win
+      && win.isVisible()
+      && !win.isMaximized()
+    ) {
+      plannerWindowRef.show();
+    }
+  };
+
+  if (process.env.NODE_ENV === 'development') {
+    plannerWindowRef.loadURL('http://localhost:5173#planner');
+    plannerWindowRef.webContents.once('dom-ready', showWhenReady);
+  } else {
+    const indexPath = path.join(__dirname, 'dist', 'index.html');
+    if (fs.existsSync(indexPath)) {
+      plannerWindowRef.loadFile(indexPath, { hash: 'planner' });
+      plannerWindowRef.webContents.once('dom-ready', showWhenReady);
+    } else {
+      console.error('Index.html not found for planner at:', indexPath);
+    }
+  }
+
+  if (updatePlannerPosition) {
+    win.removeListener('move', updatePlannerPosition);
+    win.removeListener('resize', updatePlannerPosition);
+  }
+
+  updatePlannerPosition = () => {
+    if (
+      isUpdatingPlannerPosition ||
+      !plannerWindowRef ||
+      plannerWindowRef.isDestroyed() ||
+      !win ||
+      win.isDestroyed()
+    ) {
+      return;
+    }
+
+    const bounds = win.getBounds();
+    if (
+      lastMainBoundsForPlanner &&
+      Math.abs(bounds.x - lastMainBoundsForPlanner.x) < 3 &&
+      Math.abs(bounds.y - lastMainBoundsForPlanner.y) < 3 &&
+      Math.abs(bounds.width - lastMainBoundsForPlanner.width) < 3 &&
+      Math.abs(bounds.height - lastMainBoundsForPlanner.height) < 3
+    ) {
+      return;
+    }
+
+    isUpdatingPlannerPosition = true;
+    lastMainBoundsForPlanner = { ...bounds };
+    plannerWindowRef.setBounds({
+      x: bounds.x + bounds.width + PANEL_GAP,
+      y: bounds.y,
+      width: getNormalPanelWidths().planner,
+      height: bounds.height,
+    });
+    finishSatellitePositioningAfterEvents(false, true);
+  };
+
+  win.on('move', updatePlannerPosition);
+  win.on('resize', updatePlannerPosition);
+
+  plannerWindowRef.on('move', () => {
+    if (isUpdatingPlannerPosition || !plannerWindowRef || plannerWindowRef.isDestroyed() || !win || win.isDestroyed()) {
+      return;
+    }
+
+    const plannerBounds = plannerWindowRef.getBounds();
+    const mainBounds = win.getBounds();
+    const expectedMainX = plannerBounds.x - mainBounds.width - PANEL_GAP;
+    if (Math.abs(mainBounds.x - expectedMainX) > 5) {
+      isUpdatingPlannerPosition = true;
+      win.setBounds({
+        x: expectedMainX,
+        y: plannerBounds.y,
+        width: mainBounds.width,
+        height: mainBounds.height,
+      });
+      finishSatellitePositioningAfterEvents(false, true);
+    }
+  });
+
+  plannerWindowRef.on('closed', () => {
+    if (updatePlannerPosition && win && !win.isDestroyed()) {
+      win.removeListener('move', updatePlannerPosition);
+      win.removeListener('resize', updatePlannerPosition);
+    }
+    updatePlannerPosition = null;
+    plannerWindowRef = null;
+    safeWindowSend(win, 'planner-window-closed');
+  });
+}
+
+function createTeamPlannerWindow(shouldShow = true) {
+  if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed()) {
+    if (shouldShow && win && win.isVisible()) {
+      teamPlannerWindowRef.show();
+      teamPlannerWindowRef.focus();
+    }
+    return;
+  }
+
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+
+  teamPlannerWindowRef = new BrowserWindow({
+    parent: win,
+    fullscreen: true,
+    frame: false,
+    autoHideMenuBar: true,
+    alwaysOnTop: false,
+    show: false,
+    backgroundColor: '#1f1f1f',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.js'),
+    },
+  });
+  secureBrowserWindow(teamPlannerWindowRef);
+
+  const loadFinished = () => {
+    if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed()) {
+      if (shouldShow && win && win.isVisible()) {
+        teamPlannerWindowRef.show();
+        teamPlannerWindowRef.focus();
+      }
+    }
+  };
+
+  if (process.env.NODE_ENV === 'development') {
+    teamPlannerWindowRef.loadURL('http://localhost:5173#team-planner');
+    teamPlannerWindowRef.webContents.once('did-finish-load', loadFinished);
+  } else {
+    const indexPath = path.join(__dirname, 'dist', 'index.html');
+    if (fs.existsSync(indexPath)) {
+      teamPlannerWindowRef.loadFile(indexPath, { hash: 'team-planner' });
+      teamPlannerWindowRef.webContents.once('did-finish-load', loadFinished);
+    } else {
+      console.error('Index.html not found for team planner at:', indexPath);
+    }
+  }
+
+  teamPlannerWindowRef.on('closed', () => {
+    teamPlannerWindowRef = null;
+  });
+}
+
 function createWindow(shouldShow = true, shouldMaximize = false) {
-  const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const { bounds: displayBounds, workArea } = screen.getPrimaryDisplay();
+  const screenWidth = workArea.width;
+  const screenHeight = workArea.height;
   const maxHeight = Math.floor(screenHeight * 0.9);
+  const initialWidth = 940;
+  const initialHeight = 650;
+  const initialX = workArea.x + Math.max(0, Math.round((displayBounds.width - initialWidth) / 2));
+  const initialY = workArea.y + Math.max(0, Math.round((displayBounds.height - initialHeight) / 2));
 
   win = new BrowserWindow({
-    width: 940,
-    height: 650, 
+    x: initialX,
+    y: initialY,
+    width: initialWidth,
+    height: initialHeight,
     show: false, // Always start hidden, then show explicitly
     frame: false, // Restore frameless window
     transparent: true, // Restore transparency
     resizable: true,
     autoHideMenuBar: true,
-    roundedCorners: true, // Restore rounded corners
+    hasShadow: false,
     backgroundColor: '#00000000', // Fully transparent background
     icon: path.join(__dirname, 'icon-white.ico'), // Set window icon (white icon for better visibility)
     webPreferences: {
@@ -561,6 +1018,7 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
       preload: path.join(__dirname, 'preload.js'),
     },
   });
+  secureBrowserWindow(win);
 
   // Enable DevTools with F12 only when maximized
   win.webContents.on('before-input-event', (event, input) => {
@@ -607,17 +1065,21 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
   // Wait for content to load, then show the window
   win.webContents.once('did-finish-load', () => {
     console.log('Window content finished loading');
-    
+
     if (shouldShow) {
       win.show();
       win.focus();
     }
-    
-    // Maximize if requested
-    if (shouldMaximize) {
-      win.maximize();
-      windowState.maximized = true;
-    }
+
+    setTimeout(() => {
+      if (shouldMaximize && win && !win.isDestroyed()) {
+        win.maximize();
+        windowState.maximized = true;
+      }
+      safeWindowSend(win, 'window-state-changed', {
+        maximized: Boolean(shouldMaximize || win.isMaximized())
+      });
+    }, 50);
   });
 
   // Add error handling
@@ -637,10 +1099,17 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
       
       // Save sidebar state before hiding
       windowState.sidebarWasOpen = sidebarWindowRef && !sidebarWindowRef.isDestroyed() && sidebarWindowRef.isVisible();
+      windowState.plannerWasOpen = plannerWindowRef && !plannerWindowRef.isDestroyed() && plannerWindowRef.isVisible();
       
-      // Hide sidebar window when main window is hidden
+      // Hide satellite windows when main window is hidden
       if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
         sidebarWindowRef.hide();
+      }
+      if (plannerWindowRef && !plannerWindowRef.isDestroyed()) {
+        plannerWindowRef.hide();
+      }
+      if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed()) {
+        teamPlannerWindowRef.close();
       }
       
       win.hide(); // 🔒 hide instead of closing
@@ -650,24 +1119,30 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
         sidebarWindowRef.destroy(); // Force destroy sidebar without trying to communicate back
         sidebarWindowRef = null;
       }
+      if (plannerWindowRef && !plannerWindowRef.isDestroyed()) {
+        plannerWindowRef.destroy();
+        plannerWindowRef = null;
+      }
+      if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed()) {
+        teamPlannerWindowRef.destroy();
+        teamPlannerWindowRef = null;
+      }
     }
   });
 
+  const hideSatellitePanels = () => {
+    if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) sidebarWindowRef.hide();
+    if (plannerWindowRef && !plannerWindowRef.isDestroyed()) plannerWindowRef.hide();
+  };
+
   // Handle window maximize/unmaximize events
   win.on('maximize', () => {
+    isTransitioningPanelMode = true;
     windowState.maximized = true;
-    
-    // Close sidebar window before maximizing and clean up listeners
-    if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
-      if (updateSidebarPosition) {
-        win.removeListener('move', updateSidebarPosition);
-        win.removeListener('resize', updateSidebarPosition);
-        updateSidebarPosition = null;
-      }
-      
-      sidebarWindowRef.close();
-      sidebarWindowRef = null;
-    }
+    hideSatellitePanels();
+    setTimeout(() => {
+      isTransitioningPanelMode = false;
+    }, 120);
     
     win.setResizable(false);
     
@@ -685,6 +1160,7 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
   });
 
   win.on('unmaximize', () => {
+    isTransitioningPanelMode = true;
     windowState.maximized = false;
     win.setResizable(true);
     
@@ -693,6 +1169,12 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
     
     if (win && !win.isDestroyed() && win.webContents) {
       win.webContents.send('window-state-changed', { maximized: false });
+      setTimeout(() => {
+        isTransitioningPanelMode = false;
+        positionSatellitePanels();
+        restoreVisibleSatellitePanels();
+      }, 220);
+      setTimeout(positionSatellitePanels, 420);
     }
   });
 
@@ -703,10 +1185,16 @@ function createWindow(shouldShow = true, shouldMaximize = false) {
       win.webContents.send('window-resized');
     }
   });
+
+  win.on('minimize', () => {
+    if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed()) {
+      teamPlannerWindowRef.close();
+    }
+  });
 }
 
 function createTray() {
-  tray = new Tray(path.join(__dirname, 'icon-white.ico')); // Use white icon for better tray visibility
+  tray = new Tray(path.join(__dirname, 'tray-icon.png'));
 
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -718,12 +1206,7 @@ function createTray() {
           if (win.isMinimized()) win.restore();
           
           // Restore sidebar window if it was open before hiding
-          if (windowState.sidebarWasOpen && sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
-            // Only show sidebar if main window is not maximized (sidebar doesn't work in maximized mode)
-            if (!win.isMaximized()) {
-              sidebarWindowRef.show();
-            }
-          }
+          setTimeout(restoreVisibleSatellitePanels, 80);
         }
       }
     },
@@ -746,12 +1229,7 @@ function createTray() {
       if (win.isMinimized()) win.restore();
       
       // Restore sidebar window if it was open before hiding
-      if (windowState.sidebarWasOpen && sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
-        // Only show sidebar if main window is not maximized (sidebar doesn't work in maximized mode)
-        if (!win.isMaximized()) {
-          sidebarWindowRef.show();
-        }
-      }
+      setTimeout(restoreVisibleSatellitePanels, 80);
       
       // Only send IPC message if webContents is ready
       if (win.webContents && !win.webContents.isDestroyed()) {
@@ -810,23 +1288,6 @@ app.whenReady().then(async () => {
     writeLog(`Staged update applied: ${updateJustApplied}`);
 
     
-    // If update was just applied, save the update state to show success notification
-    if (updateJustApplied) {
-      writeLog('Update was applied, saving update state...');
-      const updateState = {
-        success: true,
-        timestamp: Date.now(),
-        version: require('../package.json').version
-      };
-      
-      const updateStateFile = path.join(app.getPath('userData'), 'update-state.json');
-      try {
-        fs.writeFileSync(updateStateFile, JSON.stringify(updateState, null, 2));
-        writeLog('Update state saved successfully');
-      } catch (error) {
-        writeLog('Failed to save update state: ' + error);
-      }
-    }
   } else {
     writeLog('App is in development mode, skipping staged update check');
   }
@@ -864,7 +1325,9 @@ app.whenReady().then(async () => {
   // Pre-create satellite window for instant showing
   // Wait a bit for main window to be ready
   setTimeout(() => {
-    createSidebarWindow();
+    createSidebarWindow(false);
+    createPlannerWindow(false);
+    createTeamPlannerWindow(false);
   }, 500);
 
   app.on('activate', () => {
@@ -940,9 +1403,11 @@ ipcMain.on('show-notification-popup', () => {
     skipTaskbar: true,
     webPreferences: {
       contextIsolation: true,
+      nodeIntegration: false,
       preload: path.join(__dirname, 'popup-preload.js'),
     },
   });
+  secureBrowserWindow(popupWindowRef);
 
   popupWindowRef.loadFile(path.join(__dirname, 'popup.html'));
 });
@@ -963,7 +1428,9 @@ ipcMain.on('submit-status', (_, status) => {
 
 // ✅ Window control
 ipcMain.on('minimize-window', () => {
-  if (win) win.minimize();
+  if (win && !win.isDestroyed() && !win.isMinimized()) {
+    win.minimize();
+  }
 });
 ipcMain.on('maximize-window', () => {
   if (win) {
@@ -978,14 +1445,10 @@ ipcMain.on('maximize-window', () => {
     } else {
       // Close sidebar window before maximizing to prevent conflicts
       if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
-        if (updateSidebarPosition) {
-          win.removeListener('move', updateSidebarPosition);
-          win.removeListener('resize', updateSidebarPosition);
-          updateSidebarPosition = null;
-        }
-        
-        sidebarWindowRef.close();
-        sidebarWindowRef = null;
+        sidebarWindowRef.hide();
+      }
+      if (plannerWindowRef && !plannerWindowRef.isDestroyed()) {
+        plannerWindowRef.hide();
       }
       
       win.maximize();
@@ -1004,6 +1467,11 @@ ipcMain.on('close-window', () => {
 
 ipcMain.on('resize-window', (_, width, height) => {
   if (win && !win.isMaximized()) {
+    if (windowState.sidebarWasOpen && windowState.plannerWasOpen) {
+      applyNormalWindowLayout();
+      positionSatellitePanels();
+      return;
+    }
     win.setSize(width, height);
     // Removed win.center() to preserve user's window position
   }
@@ -1177,8 +1645,44 @@ ipcMain.handle('save-firebase-config', (_, config) => {
   }
 });
 
+ipcMain.handle('open-external-url', async (_, url) => {
+  if (!isAllowedExternalUrl(url)) {
+    throw new Error('External URL is not allowed');
+  }
+  await shell.openExternal(url);
+  return true;
+});
+
+ipcMain.handle('get-local-profile', () => {
+  const profile = getSettings().profile;
+  return profile && profile.name && profile.team ? profile : null;
+});
+
+ipcMain.handle('save-local-profile', (_, profile) => {
+  if (!profile || typeof profile.name !== 'string' || typeof profile.team !== 'string') {
+    return { success: false, error: 'Invalid local profile' };
+  }
+  saveSetting('profile', {
+    name: profile.name.trim(),
+    familyName: typeof profile.familyName === 'string' ? profile.familyName.trim() : '',
+    identityKey: typeof profile.identityKey === 'string' ? profile.identityKey : '',
+    team: profile.team.trim()
+  });
+  return { success: true };
+});
+
+ipcMain.on('clear-local-profile', () => {
+  saveSetting('profile', null);
+});
+
+ipcMain.on('reset-planner-width', () => {
+  if (plannerWindowRef && !plannerWindowRef.isDestroyed() && win && !win.isDestroyed()) {
+    positionSatellitePanels();
+  }
+});
+
 // Download and install update
-ipcMain.handle('download-and-install-update', async (_, downloadUrl) => {
+ipcMain.handle('download-and-install-update', async (_, downloadUrl, expectedSha256) => {
   const logFile = path.join(os.tmpdir(), 'update-log.txt');
   
   function writeLog(msg) {
@@ -1198,7 +1702,7 @@ ipcMain.handle('download-and-install-update', async (_, downloadUrl) => {
     writeLog(`Download destination: ${tempPath}`);
     
     // Download the update file and send progress to renderer
-    await downloadFile(downloadUrl, tempPath, win);
+    await downloadFile(downloadUrl, tempPath, win, expectedSha256);
     writeLog('Download completed successfully');
     
     // Return success without showing dialog - let the UI handle the restart prompt
@@ -1498,8 +2002,14 @@ echo [%date% %time%] Process exited. Waiting extra 2 seconds for file locks... >
 timeout /t 2 >nul 2>&1
 
 echo [%date% %time%] Running updater.js... >> "%LOGFILE%"
-node "!UPDATER!" >> "%LOGFILE%" 2>&1
-if errorlevel 1 echo [%date% %time%] ERROR running updater.js >> "%LOGFILE%"
+set "ELECTRON_RUN_AS_NODE=1"
+"!EXE_PATH!" "!UPDATER!" >> "%LOGFILE%" 2>&1
+if errorlevel 1 (
+  echo [%date% %time%] ERROR running updater.js >> "%LOGFILE%"
+  start "" "!EXE_PATH!" --show-after-update
+  exit /b 1
+)
+set "ELECTRON_RUN_AS_NODE="
 
 echo [%date% %time%] Relaunching app detached... >> "%LOGFILE%"
 start "" "!EXE_PATH!" --show-after-update
@@ -1637,7 +2147,23 @@ function applyTheme(themeSetting) {
     const currentTheme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
     sidebarWindowRef.webContents.send('theme-changed', currentTheme);
   }
+  if (plannerWindowRef && !plannerWindowRef.isDestroyed() && plannerWindowRef.webContents) {
+    const currentTheme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    plannerWindowRef.webContents.send('theme-changed', currentTheme);
+  }
+  if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed() && teamPlannerWindowRef.webContents) {
+    const currentTheme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    teamPlannerWindowRef.webContents.send('theme-changed', currentTheme);
+  }
 }
+
+nativeTheme.on('updated', () => {
+  if (getSettings().theme !== 'system') return;
+  const currentTheme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  [win, sidebarWindowRef, plannerWindowRef, teamPlannerWindowRef].forEach((target) => {
+    safeWindowSend(target, 'theme-changed', currentTheme);
+  });
+});
 
 // Handle tray double-click with proper settings
 ipcMain.on('tray-launch-settings', (_, settings) => {
@@ -1663,21 +2189,22 @@ ipcMain.on('tray-launch-settings', (_, settings) => {
 
 // Sidebar window management
 ipcMain.on('toggle-sidebar-window', (_, show) => {
+  windowState.sidebarWasOpen = Boolean(show);
   if (show) {
     // Create if doesn't exist, otherwise just show
     if (!sidebarWindowRef || sidebarWindowRef.isDestroyed()) {
-      createSidebarWindow();
+      createSidebarWindow(true);
     }
     
-    if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
+    if (
+      sidebarWindowRef
+      && !sidebarWindowRef.isDestroyed()
+      && win
+      && win.isVisible()
+      && !win.isMaximized()
+    ) {
       // Update position before showing
-      const mainBounds = win.getBounds();
-      sidebarWindowRef.setBounds({
-        x: mainBounds.x - 655, // Updated to match new width + gap
-        y: mainBounds.y,
-        width: 650, // Updated to match new width
-        height: mainBounds.height
-      });
+      positionSatellitePanels();
       sidebarWindowRef.show();
     }
   } else {
@@ -1691,6 +2218,78 @@ ipcMain.on('toggle-sidebar-window', (_, show) => {
 ipcMain.on('refresh-sidebar-activity-logs', () => {
   if (sidebarWindowRef && !sidebarWindowRef.isDestroyed() && sidebarWindowRef.webContents) {
     sidebarWindowRef.webContents.send('refresh-activity-logs');
+  }
+});
+
+ipcMain.on('toggle-planner-window', (_, show) => {
+  windowState.plannerWasOpen = Boolean(show);
+  if (show) {
+    if (!plannerWindowRef || plannerWindowRef.isDestroyed()) {
+      createPlannerWindow(true);
+    }
+
+    if (
+      plannerWindowRef
+      && !plannerWindowRef.isDestroyed()
+      && win
+      && win.isVisible()
+      && !win.isMaximized()
+    ) {
+      positionSatellitePanels();
+      plannerWindowRef.show();
+    }
+  } else if (plannerWindowRef && !plannerWindowRef.isDestroyed()) {
+    plannerWindowRef.hide();
+  }
+});
+
+function applyPanelState(state) {
+  windowState.sidebarWasOpen = Boolean(state?.sidebar);
+  windowState.plannerWasOpen = Boolean(state?.planner);
+  if (!win || win.isDestroyed() || !win.isVisible()) return;
+
+  if (win.isMaximized()) {
+    if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) sidebarWindowRef.hide();
+    if (plannerWindowRef && !plannerWindowRef.isDestroyed()) plannerWindowRef.hide();
+    return;
+  }
+
+  if (windowState.sidebarWasOpen && windowState.plannerWasOpen) {
+    applyNormalWindowLayout();
+  }
+  positionSatellitePanels();
+  if (windowState.sidebarWasOpen) {
+    if (!sidebarWindowRef || sidebarWindowRef.isDestroyed()) createSidebarWindow(false);
+    positionSatellitePanels();
+    sidebarWindowRef?.show();
+  } else if (sidebarWindowRef && !sidebarWindowRef.isDestroyed()) {
+    sidebarWindowRef.hide();
+  }
+
+  if (windowState.plannerWasOpen) {
+    if (!plannerWindowRef || plannerWindowRef.isDestroyed()) createPlannerWindow(false);
+    positionSatellitePanels();
+    plannerWindowRef?.show();
+  } else if (plannerWindowRef && !plannerWindowRef.isDestroyed()) {
+    plannerWindowRef.hide();
+  }
+}
+
+ipcMain.on('sync-panel-state', (_, state) => {
+  if (isTransitioningPanelMode) {
+    setTimeout(() => applyPanelState(state), 260);
+    return;
+  }
+  applyPanelState(state);
+});
+
+ipcMain.on('open-team-planner-window', () => {
+  createTeamPlannerWindow(true);
+});
+
+ipcMain.on('close-team-planner-window', () => {
+  if (teamPlannerWindowRef && !teamPlannerWindowRef.isDestroyed()) {
+    teamPlannerWindowRef.close();
   }
 });
 

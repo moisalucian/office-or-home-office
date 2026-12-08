@@ -103,7 +103,7 @@ const FirebaseConfig = ({ onConfigSaved, onClose, currentConfig = {} }) => {
       setConfig(newConfig);
       setBulkConfig('');
       setShowBulkInput(false);
-    } catch (error) {
+    } catch {
       alert('Error parsing configuration. Please check the format.');
     }
   };

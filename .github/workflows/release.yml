@@ -20,16 +20,40 @@ jobs:
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '22'
         cache: 'npm'
 
     - name: Sync version from git tag
       run: node sync-version-from-git.js
+
+    - name: Verify package version matches tag
+      shell: pwsh
+      run: |
+        $tagVersion = "${{ github.ref_name }}".TrimStart("v")
+        $packageVersion = (Get-Content package.json | ConvertFrom-Json).version
+        if ($tagVersion -ne $packageVersion) {
+          throw "Tag version $tagVersion does not match package version $packageVersion"
+        }
         
     - name: Install dependencies
-      run: npm install
+      run: npm ci
+
+    - name: Install React dependencies
+      run: npm ci --prefix react-ui
+
+    - name: Lint React renderer
+      run: npm run lint --prefix react-ui
+
+    - name: Test React domain logic
+      run: npm test --prefix react-ui
+
+    - name: Build React renderer
+      run: npm run build-react
+
+    - name: Copy React renderer
+      run: npm run copy-react
       
-    - name: Build Electron app (using committed React build)
+    - name: Build Electron app
       run: npx electron-builder --publish never
       env:
         # Disable electron-builder auto-publishing

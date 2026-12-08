@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.0.0 (2026-12-05)
+
+### Planning
+- Optional Plan Ahead side panel with week and month views
+- Monday-Friday recurring defaults and immediate per-day saves
+- Read-only full-screen Team Plan Overview with team filtering
+- Global Plan Ahead enable/disable control that preserves saved plans
+
+### Profiles
+- Given Name + Family Name profile recovery model
+- Explicit collision choice to recover an existing identity or enter different details
+- Family Name is not displayed in the main team UI
+
+### Reliability and Release
+- Stable profile backup and Firebase ownership/legacy recovery
+- Live activity-log synchronization in all panel modes
+- Normal/maximized side-panel state preservation
+- Hardened update downloads with redirect handling, checksum verification, safe ZIP paths, rollback, and Electron-runtime updater execution
+- Release workflow now builds the React renderer from source
+
+### Security
+- Restricted Electron navigation and popup windows
+- GitHub release/download links use a validated external opener
+
+## 2.2.0
+
+- Team registry and team filtering
+- Duplicate-name checks
+- Members Management
+- Multiple-team dashboard filtering
+
 ## 2.0.0 (2025-09-10)
 
 ### Major Breaking Changes

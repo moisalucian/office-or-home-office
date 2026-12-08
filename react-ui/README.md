@@ -1,12 +1,34 @@
-# React + Vite
+# Office or Home Office React UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+This folder contains the React 19 renderer used by the Electron application.
 
-Currently, two official plugins are available:
+## Development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+From the repository root:
 
-## Expanding the ESLint configuration
+```powershell
+npm ci --prefix react-ui
+npm start
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+`npm start` launches Vite on `http://localhost:5173` and Electron together.
+
+## Commands
+
+```powershell
+npm run dev --prefix react-ui
+npm run lint --prefix react-ui
+npm run build --prefix react-ui
+```
+
+## Structure
+
+- `src/App.jsx`: application orchestration and main-window composition
+- `src/planner.js`: future planning data and date helpers
+- `src/teams.js`: member registry and team filtering
+- `src/activityLogger.js`: seven-working-day history
+- `src/components/`: UI components, including Plan Ahead and Team Overview
+- `src/hooks/`: theme, sound, and window-state integration
+- `src/styles/`: shared layout and theme variables
+
+The renderer communicates with Electron only through `window.electronAPI`, exposed by `electron/preload.js`.

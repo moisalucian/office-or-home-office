@@ -51,7 +51,7 @@ export const initializeFirebase = async (customConfig = null) => {
     try {
       firebaseConfig = await window.electronAPI.getFirebaseConfig();
       console.log('Loaded Firebase config from storage');
-    } catch (error) {
+    } catch {
       console.log('No stored Firebase config found');
     }
   }

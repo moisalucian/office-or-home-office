@@ -31,6 +31,53 @@
   --caution-border: rgba(244, 67, 54, 0.4);
 }
 
+.dashboard-choice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--status-bg) 72%, transparent);
+}
+
+.dashboard-choice-bar .action-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  gap: 0.65rem;
+}
+
+.dashboard-choice-bar .button-row-container {
+  display: flex;
+  gap: 0.85rem;
+}
+
+.status-choice-button {
+  min-width: 118px;
+  height: 38px;
+  padding: 0.5rem 0.75rem;
+  white-space: nowrap;
+}
+
+.office-choice { background: #238b42 !important; }
+.home-choice { background: #c9342b !important; }
+.unsure-choice { background: #d98b08 !important; min-width: 138px; }
+
+.dashboard-choice-bar .unsure-choice {
+  align-self: center;
+}
+
+.content-area > .status-message,
+.main-dashboard-grid > .status-message {
+  grid-area: message;
+}
+
 [data-theme="light"] {
   /* Light Theme */
   --bg-color: #ffffff;
@@ -81,7 +128,6 @@ html, body {
   background-color: var(--container-bg);
   border-radius: 16px !important;
   padding: 2rem;
-  filter: drop-shadow(0 4px 16px var(--shadow-color));
   position: relative;
   display: flex;
   flex-direction: column;
@@ -89,13 +135,14 @@ html, body {
   box-sizing: border-box;
   transition: padding 0.3s ease, background-color 0.3s, color 0.3s;
   color: var(--text-color); /* Use CSS variable for text color */
-  -webkit-app-region: drag; /* Make entire container draggable */
+  -webkit-app-region: no-drag;
 }
 
 /* Adjust padding based on window state to achieve balanced spacing */
 .container:not(.maximized) {
-  padding-left: 6rem; /* Same as right padding for balance */
-  padding-right: 6rem; /* Keep consistent */
+  padding-top: 1rem;
+  padding-left: 4.5rem;
+  padding-right: 4.5rem;
   border-radius: 16px !important; /* Ensure 16px radius in windowed mode */
 }
 
@@ -181,7 +228,6 @@ label,
 
 .container.maximized {
   border-radius: 0 !important;
-  filter: none;
   padding: 3rem 5%; /* Reduced side padding to use more screen width */
   max-width: 100vw; /* Use full viewport width */
   width: 100vw; /* Ensure full width */
@@ -190,7 +236,7 @@ label,
 
 /* Maximized layout adjustments */
 .container.maximized .header-area {
-  margin-bottom: 3rem; /* Increased gap after title */
+  margin-bottom: 1.2rem;
 }
 
 .container.maximized .content-area {
@@ -236,6 +282,31 @@ h1 {
   transition: color 0.3s;
 }
 
+.title-draggable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  width: calc(100% - 2rem);
+  max-width: 1120px;
+  min-height: 128px;
+  padding: 0;
+  margin-bottom: 0;
+  margin-inline: auto;
+}
+
+.title-draggable > .app-icon {
+  grid-column: 2;
+  grid-row: 1;
+  width: 136px;
+  height: 136px;
+  margin: 0;
+}
+
+.container.maximized .title-draggable > .app-icon {
+  width: 164px;
+  height: 164px;
+}
+
 /* Disable drag for titles when maximized */
 .container.maximized .title-draggable,
 .container.maximized .status-title-draggable {
@@ -260,9 +331,9 @@ h1 {
 
 /* App icon styling - default for windowed mode */
 .app-icon {
-  width: 140px;
-  height: 140px;
-  margin-right: 12px;
+  width: 72px;
+  height: 72px;
+  margin-right: 0;
   vertical-align: middle;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
   flex-shrink: 0; /* Prevent icon from shrinking */
@@ -271,9 +342,9 @@ h1 {
 
 /* App icon sizing for maximized mode */
 .container.maximized .app-icon {
-  width: 200px;
-  height: 200px;
-  margin-right: 16px;
+  width: 92px;
+  height: 92px;
+  margin-right: 0;
 }
 
 /* Welcome screen icon - larger */
@@ -300,6 +371,91 @@ h1 {
   user-select: text;
   cursor: text;
   display: inline-block;
+}
+
+.title-draggable .title-text {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.55rem;
+  width: max-content;
+  font-size: 1.3rem;
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.container.maximized .title-draggable .title-text {
+  font-size: 1.5rem;
+}
+
+@media (max-width: 1100px) {
+  .title-draggable .title-text,
+  .container.maximized .title-draggable .title-text {
+    font-size: 1.15rem;
+  }
+
+  .container.maximized .title-draggable > .app-icon {
+    width: 108px;
+    height: 108px;
+  }
+}
+
+@container app-header (max-width: 560px) {
+  .title-draggable {
+    display: flex;
+    width: 100%;
+    min-height: 148px;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .title-draggable > .app-icon,
+  .container.maximized .title-draggable > .app-icon {
+    width: 104px;
+    height: 104px;
+  }
+
+  .brand-title-block {
+    width: 100%;
+    padding-left: 0;
+    text-align: center;
+  }
+
+  .title-draggable .title-text,
+  .container.maximized .title-draggable .title-text {
+    justify-content: center;
+    font-size: 1rem;
+    width: 100%;
+  }
+}
+
+.brand-title-block {
+  display: block;
+  grid-column: 1;
+  grid-row: 1;
+  align-items: center;
+  justify-self: start;
+  padding-left: 0;
+}
+
+.brand-office-text {
+  color: #64b5f6 !important;
+}
+
+.brand-home-text {
+  color: #4dd3b4 !important;
+}
+
+.brand-title-or {
+  color: var(--text-secondary) !important;
+  font-size: 0.58em;
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0;
+  padding: 0.12em 0.4em;
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
+  border-radius: 999px;
 }
 
 h2 {
@@ -359,6 +515,19 @@ button.secondary {
 
 button.secondary:hover {
   background-color: #777;
+}
+
+button.edit-personal-details-button {
+  background-color: #007bff;
+  color: #fff;
+  border: 1px solid #007bff;
+  font-weight: 700;
+}
+
+button.edit-personal-details-button:hover {
+  color: #fff;
+  background-color: #0056b3;
+  border-color: #0056b3;
 }
 
 button.danger {
@@ -444,15 +613,19 @@ button.danger:hover {
 
 .content-area {
   flex: 1;
+  box-sizing: border-box;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
   flex-direction: column;
   padding: 0 1rem 0 1rem; /* Add left padding to match right padding */
-  transition: margin-left 0.3s ease-out, width 0.3s ease-out;
+  transition: margin 0.3s ease-out, width 0.3s ease-out;
   margin-left: var(--content-margin-left, 0px);
+  margin-right: var(--content-margin-right, 0px);
   width: var(--content-width, 100%);
   -webkit-app-region: no-drag; /* Ensure mouse events work for scrolling */
+  container-type: inline-size;
+  container-name: main-dashboard;
 }
 
 .content-area::-webkit-scrollbar {
@@ -480,11 +653,19 @@ button.danger:hover {
 
 .header-area {
   flex-shrink: 0;
-  margin-bottom: 1rem;
-  margin-top: 1rem;
-  transition: margin-left 0.3s ease-out, width 0.3s ease-out;
+  container-name: app-header;
+  container-type: inline-size;
+  margin-bottom: 0.65rem;
+  margin-top: 0.25rem;
+  transition: margin 0.3s ease-out, width 0.3s ease-out;
   margin-left: var(--header-margin-left, 0px);
+  margin-right: var(--header-margin-right, 0px);
   width: var(--header-width, 100%);
+}
+
+.main-dashboard-grid {
+  min-height: max(520px, calc(100% - 1px));
+  align-content: start;
 }
 
 .notification-card {
@@ -505,12 +686,13 @@ button.danger:hover {
 }
 
 .notification-summary {
-  background-color: var(--notification-bg);
+  background: color-mix(in srgb, #4caf50 12%, var(--notification-bg));
   color: var(--notification-text);
-  padding: 1rem;
-  margin: 1.5rem 0;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px var(--shadow-color);
+  padding: 0.75rem 0.9rem;
+  margin: 0 0 0.75rem;
+  border: 1px solid color-mix(in srgb, #4caf50 35%, var(--border-color));
+  border-radius: 10px;
+  box-shadow: none;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -524,38 +706,56 @@ button.danger:hover {
 .notifications-container {
   /* Remove max-height to prevent secondary scrollbar */
   overflow: visible; /* Let the main content area handle scrolling */
-  margin-top: 1rem;
+  margin-top: 0.65rem;
   position: relative; /* Ensure proper stacking context */
   z-index: 1; /* Lower z-index than summary */
 }
 
 .status-section {
-  margin-top: auto; /* Push to bottom in all modes */
-  margin-bottom: 1rem; /* Space from bottom */
+  margin: 0;
 }
 
 .notification-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(150px, auto) minmax(0, 1fr) 30px;
   align-items: center; /* Center content vertically */
-  justify-content: center; /* Center the notification form elements */
-  gap: 1rem;
-  flex-wrap: wrap;
+  justify-content: stretch;
+  gap: 0.55rem;
+  flex-wrap: nowrap;
   margin-bottom: 0; /* Remove margin since we're inside the card */
   width: 100%; /* Take full width of the card */
 }
 
+.notification-time-group,
+.notification-days-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.notification-time-group > span,
+.notification-days-group > span {
+  flex: 0 0 auto;
+}
+
+.notification-clock-icon {
+  color: var(--text-secondary);
+  font-size: 1rem;
+}
+
 .checkbox-group {
   display: flex;
-  justify-content: center; /* Center the day checkboxes */
-  gap: 0.5rem; /* Reduced back to 0.5rem for tighter fit */
-  flex-wrap: nowrap; /* Prevent wrapping to maintain single line */
+  justify-content: flex-start;
+  gap: 0.25rem;
+  flex-wrap: wrap;
   align-items: center;
 }
 
 .checkbox-group label {
   display: flex;
   align-items: center;
-  gap: 0.2rem; /* Reduced for tighter fit */
+  gap: 0.15rem;
   font-size: 0.85rem; /* Slightly smaller */
   white-space: nowrap;
   min-width: 30px; /* Reduced for tighter fit */
@@ -564,7 +764,7 @@ button.danger:hover {
 .accordion-header {
   background-color: var(--notification-bg);
   color: var(--notification-text);
-  padding: 0.7rem 1rem;
+  padding: 0.55rem 0.8rem;
   border-radius: 10px;
   cursor: pointer;
   font-weight: bold;
@@ -574,6 +774,251 @@ button.danger:hover {
   align-items: center;
   gap: 0.5rem;
   text-align: center;
+}
+
+.main-dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "decision notifications"
+    "choice choice"
+    "message message"
+    "status status";
+  align-items: start;
+  gap: 0.7rem 1rem;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  justify-content: center;
+}
+
+.dashboard-card {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--status-bg) 75%, transparent);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow-color) 40%, transparent);
+}
+
+.dashboard-decision { grid-area: decision; }
+.dashboard-status { grid-area: status; }
+.dashboard-notifications { grid-area: notifications; }
+.dashboard-choice-bar { grid-area: choice; }
+
+.dashboard-card-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--divider-color);
+}
+
+.dashboard-card-heading span {
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.dashboard-card-heading strong {
+  font-family: inherit;
+  font-size: 0.98rem;
+  font-weight: 700;
+}
+
+.dashboard-decision .name-display-row,
+.dashboard-decision .name-input-section {
+  justify-content: center;
+  gap: 0.85rem;
+}
+
+.dashboard-decision .team-filter-container {
+  justify-content: center;
+  gap: 0.7rem;
+  margin-bottom: 0.75rem;
+}
+
+.dashboard-decision .team-filter-container,
+.dashboard-decision .name-input-section,
+.dashboard-decision .name-display-row {
+  flex-wrap: wrap;
+}
+
+.dashboard-decision .action-buttons {
+  margin: 0.9rem 0 0;
+}
+
+.dashboard-status .status-title-draggable {
+  margin-bottom: 0.35rem;
+  padding: 0;
+}
+
+.dashboard-status .status-title-text {
+  font-size: 1.05rem;
+}
+
+.dashboard-status {
+  padding: 0.7rem 0.9rem;
+}
+
+.dashboard-status .status-grid {
+  max-height: 110px;
+  padding: 0.25rem 0;
+}
+
+.notification-panel {
+  margin: 0;
+}
+
+.notification-add-row {
+  margin-top: 0.65rem;
+  text-align: center;
+}
+
+.time-picker-container {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.notification-time-select {
+  width: 54px;
+  padding: 5px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-color);
+  background: var(--input-bg);
+  font-family: inherit;
+  font-size: 0.86rem;
+}
+
+.notification-time-label,
+.notification-days-label {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  min-width: 38px;
+}
+
+.notification-card {
+  min-height: 54px;
+  margin-bottom: 0.55rem;
+  padding: 0.55rem 0.65rem;
+  box-shadow: none;
+}
+
+.checkbox-group label {
+  padding: 0.2rem 0.3rem;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--container-bg);
+}
+
+.checkbox-group label:has(input:checked) {
+  color: #fff;
+  border-color: #2196f3;
+  background: rgba(33, 150, 243, 0.28);
+}
+
+@container main-dashboard (max-width: 760px) {
+  .main-dashboard-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "decision"
+      "notifications"
+      "choice"
+      "message"
+      "status";
+  }
+
+  .dashboard-status {
+    order: initial;
+  }
+
+  .dashboard-choice-bar {
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dashboard-card {
+    padding: 0.8rem;
+  }
+
+  .dashboard-status .status-grid {
+    max-height: 190px;
+  }
+
+  .dashboard-status .status-title-draggable {
+    margin-bottom: 0.25rem;
+  }
+}
+
+@container main-dashboard (max-width: 900px) {
+  .notification-row {
+    grid-template-columns: minmax(0, 1fr) 30px;
+    row-gap: 0.55rem;
+  }
+
+  .notification-time-group {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .notification-days-group {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .notification-row > button.danger {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+@container main-dashboard (max-width: 470px) {
+  .notification-row {
+    grid-template-columns: minmax(0, 1fr) 30px;
+    align-items: start;
+  }
+
+  .dashboard-decision .name-input-section {
+    align-items: center;
+    flex-direction: column;
+  }
+
+  .dashboard-decision .name-display-row {
+    align-items: center;
+    justify-content: center;
+    flex-direction: row;
+    margin-top: 0.75rem;
+  }
+
+  .dashboard-choice-bar .button-row-container {
+    width: 100%;
+  }
+
+  .status-choice-button {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .dashboard-choice-bar .action-buttons,
+  .dashboard-choice-bar .unsure-choice {
+    width: 100%;
+  }
+}
+
+@media (min-width: 1600px) {
+  .main-dashboard-grid {
+    max-width: 1420px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
 
 .accordion-header:hover {
@@ -753,6 +1198,41 @@ button.caution-button,
   margin-top: 0.4rem;
 }
 
+.profile-recovery-row {
+  margin-top: 0.45rem;
+  text-align: center;
+}
+
+.profile-recovery-button {
+  padding: 0.35rem 0.65rem;
+  color: var(--text-color);
+}
+
+.identity-collision {
+  max-width: 640px;
+  margin: 0.75rem auto 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--caution-border);
+  border-radius: 10px;
+  background: rgba(255, 152, 0, 0.08);
+  text-align: center;
+}
+
+.identity-collision p {
+  margin: 0 0 0.65rem;
+}
+
+.identity-collision-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.cancel-personal-details-button {
+  min-height: 40px;
+}
+
 .window-controls {
   position: absolute;
   top: 10px;
@@ -760,21 +1240,50 @@ button.caution-button,
   display: flex;
   gap: 0.3rem;
   z-index: 1000;
+  -webkit-app-region: no-drag !important;
+  isolation: isolate;
 }
 
 .window-controls button {
+  width: 34px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--control-button-bg);
   border: none;
   border-radius: 6px;
   color: var(--control-button-text);
   font-size: 1rem;
-  padding: 0.3rem 0.6rem;
+  padding: 0;
   cursor: pointer;
   transition: background 0.3s, color 0.3s;
+  -webkit-app-region: no-drag !important;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .window-controls button:hover {
   background: var(--control-button-hover);
+}
+
+.window-controls button:focus,
+.window-controls button:focus-visible,
+.window-controls button:active {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.window-controls .window-control-hitbox {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  -webkit-app-region: no-drag !important;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .window-controls .close:hover {
@@ -1222,6 +1731,72 @@ button.caution-button,
   border: none;
 }
 
+.activity-toggle,
+.planner-toggle {
+  width: 48px;
+  min-width: 48px;
+  min-height: 148px;
+  flex-direction: column;
+  gap: 0.7rem;
+  cursor: pointer;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.planner-toggle {
+  left: auto !important;
+  right: 1.5rem;
+}
+
+.planner-toggle.maximized {
+  right: 0;
+  border-radius: 6px 0 0 6px;
+}
+
+.sidebar-toggle-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+  cursor: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.activity-toggle .sidebar-toggle-label,
+.planner-toggle .sidebar-toggle-label,
+.activity-toggle .sidebar-toggle-arrow,
+.planner-toggle .sidebar-toggle-arrow {
+  color: inherit !important;
+  cursor: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.activity-toggle .sidebar-toggle-label,
+.planner-toggle .sidebar-toggle-label {
+  transform: rotate(180deg);
+}
+
+.sidebar-toggle-arrow {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.planner-toggle.maximized.open {
+  background: rgba(58, 58, 58, 0.2);
+  color: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+.planner-toggle.maximized.open:hover {
+  background: #3a3a3a;
+  color: white;
+  border: none;
+}
+
 /* Additional sidebar window styles for satellite window */
 .sidebar-window {
   width: 100vw;
@@ -1245,12 +1820,50 @@ button.caution-button,
   -webkit-app-region: no-drag !important; /* Disable dragging entirely to prevent window size issues */
 }
 
+.planner-window {
+  width: 100vw;
+  height: 100vh;
+  background: var(--container-bg);
+  border-radius: 16px;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+
+.planner-disabled-message {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 2rem;
+  color: var(--text-secondary);
+  background: var(--container-bg);
+  text-align: center;
+}
+
+.planner-disabled-message > span {
+  font-size: 2.5rem;
+}
+
+.planner-disabled-message h2,
+.planner-disabled-message p {
+  margin: 0;
+}
+
+.planner-disabled-message p {
+  max-width: 330px;
+  line-height: 1.5;
+}
+
 /* Resize handle for maximized mode sidebar */
 .sidebar-resize-handle {
   position: absolute;
   top: 0;
   right: 0;
-  width: 6px; /* Increased from 4px to 8px for easier clicking */
+  width: 8px;
   height: 100%;
   background: var(--divider-color);
   cursor: col-resize;
@@ -1266,13 +1879,16 @@ button.caution-button,
 .reset-layout-btn-sidebar {
   position: absolute;
   top: 10px;
-  right: 10px;
+  right: 18px;
   background: var(--control-button-bg);
   border: 1px solid var(--border-color);
   border-radius: 6px;
   color: var(--control-button-text);
+  width: 39px;
+  height: 39px;
+  box-sizing: border-box;
+  padding: 0;
   font-size: 1.2rem; /* Match Settings button font size */
-  padding: 0.4rem; /* Match Settings button padding */
   cursor: pointer;
   transition: all 0.3s; /* Match Settings button transition */
   z-index: 1001; /* Match Settings button z-index */
@@ -1301,13 +1917,16 @@ button.caution-button,
 .reset-layout-btn-window {
   position: absolute;
   top: 10px;
-  right: 10px;
+  right: 18px;
   background: var(--control-button-bg);
   border: 1px solid var(--border-color);
   border-radius: 6px;
   color: var(--control-button-text);
+  width: 39px;
+  height: 39px;
+  box-sizing: border-box;
+  padding: 0;
   font-size: 1.2rem; /* Exact match to Settings button */
-  padding: 0.4rem; /* Exact match to Settings button */
   cursor: pointer;
   transition: all 0.3s; /* Exact match to Settings button */
   z-index: 2000 !important; /* Higher than any draggable elements */
@@ -1375,6 +1994,56 @@ button.caution-button,
 /* Reduce top padding for maximized mode sidebar */
 .sidebar-maximized .sidebar-content {
   padding-top: 1rem; /* Less padding in fullscreen mode */
+}
+
+.planner-maximized {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  width: 0;
+  background: var(--container-bg);
+  border-left: 1px solid var(--divider-color);
+  transition: width 0.3s ease;
+  overflow: hidden;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+}
+
+.planner-maximized.open {
+  width: 520px;
+  border-radius: 0;
+}
+
+.planner-maximized .planning-panel {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.planner-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 6px;
+  height: 100%;
+  background: var(--divider-color);
+  cursor: col-resize;
+  transition: background-color 0.2s;
+  z-index: 1002;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.planner-resize-handle:hover {
+  background: var(--control-button-hover);
+}
+
+.planner-reset-button {
+  top: 10px;
+  left: 18px;
+  right: auto;
 }
 
 .sidebar-resize-handle {

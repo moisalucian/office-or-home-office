@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { isTeamIncluded } from '../teams';
+import { formatLocalDateKey } from '../utils/dateUtils';
 import './ActivityLog.css';
 
 const ActivityLog = ({ 
@@ -8,8 +9,7 @@ const ActivityLog = ({
   members = {},
   selectedTeam = 'ALL',
   selectedTeamsMulti = [],
-  isWindowMode = false,
-  onResetLayout 
+  isWindowMode = false
 }) => {
   const [splitPosition, setSplitPosition] = useState(() => {
     const saved = localStorage.getItem('activityLogSplitPosition');
@@ -23,7 +23,16 @@ const ActivityLog = ({
     };
     
     window.addEventListener('resetActivityLogLayout', handleReset);
-    return () => window.removeEventListener('resetActivityLogLayout', handleReset);
+    const handleStorage = (event) => {
+      if (event.key === 'activityLogSplitPosition') {
+        setSplitPosition(Number(event.newValue) || 50);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('resetActivityLogLayout', handleReset);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   // Helper functions for status processing
@@ -60,7 +69,7 @@ const ActivityLog = ({
     while (historicalDays.length < 5) {
       if (current.getDay() >= 1 && current.getDay() <= 5) {
         historicalDays.unshift({
-          dateKey: current.toISOString().split('T')[0],
+          dateKey: formatLocalDateKey(current),
           dayName: current.toLocaleDateString('en-US', { weekday: 'short' }),
           fullDate: current.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
           isTomorrow: false,
@@ -77,7 +86,7 @@ const ActivityLog = ({
     // Add today (if it's a working day) - second to last column, highlighted
     if (!todayIsWeekend) {
       workingDays.push({
-        dateKey: today.toISOString().split('T')[0],
+        dateKey: formatLocalDateKey(today),
         dayName: today.toLocaleDateString('en-US', { weekday: 'short' }),
         fullDate: today.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
         isTomorrow: false,
@@ -95,7 +104,7 @@ const ActivityLog = ({
     }
     
     workingDays.push({
-      dateKey: tomorrow.toISOString().split('T')[0],
+      dateKey: formatLocalDateKey(tomorrow),
       dayName: tomorrow.toLocaleDateString('en-US', { weekday: 'short' }),
       fullDate: tomorrow.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
       isTomorrow: true,
@@ -134,7 +143,7 @@ const ActivityLog = ({
       });
       
       Object.keys(userEntries).forEach(user => {
-        const latestEntry = userEntries[user][userEntries[user].length - 1];
+        const latestEntry = userEntries[user][0];
         // Use the targetDate instead of dayLog.date to place the status in the correct column
         const targetColumn = latestEntry.targetDate || dayLog.date;
         
@@ -201,17 +210,6 @@ const ActivityLog = ({
     const groups = orderedNames.map(teamName => ({ team: teamName, users: buckets.get(teamName) }));
 
     return { groups, showDividers: groups.length > 1 };
-  };
-
-  const resetLayout = () => {
-    // Reset horizontal divider
-    setSplitPosition(50);
-    localStorage.setItem('activityLogSplitPosition', '50');
-    
-    // Reset vertical divider if function is provided
-    if (onResetLayout) {
-      onResetLayout();
-    }
   };
 
   const { days, statusMatrix, users } = generateStatusMatrix();

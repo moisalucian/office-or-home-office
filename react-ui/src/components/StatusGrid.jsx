@@ -4,7 +4,7 @@ import './StatusGrid.css';
 
 function StatusGrid({ statuses, tomorrowDate, nextWorkingDayName, members = {}, selectedTeam = 'ALL', selectedTeamsMulti = [] }) {
   const tomorrowStatuses = Object.entries(statuses)
-    .filter(([_, v]) => v.date === tomorrowDate)
+    .filter(([, value]) => value.date === tomorrowDate)
     .filter(([user]) => isTeamIncluded(members[user]?.team, selectedTeam, selectedTeamsMulti));
 
   return (

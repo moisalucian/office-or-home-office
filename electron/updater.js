@@ -132,11 +132,26 @@ async function applyStagedUpdate() {
           log('[Updater] Old app.asar renamed to backup');
         } catch (renameError) {
           log('[Updater] Failed to rename old app.asar: ' + renameError);
+          throw renameError;
         }
       }
       
-      // Copy new app.package as app.asar
-      fs.copyFileSync(appPackagePath, appAsarPath);
+      // Copy to a sibling temporary file, then atomically move it into place.
+      const stagedAsarPath = `${appAsarPath}.new`;
+      if (fs.existsSync(stagedAsarPath)) fs.unlinkSync(stagedAsarPath);
+      try {
+        fs.copyFileSync(appPackagePath, stagedAsarPath);
+        fs.renameSync(stagedAsarPath, appAsarPath);
+      } catch (copyError) {
+        try {
+          if (fs.existsSync(appAsarBackupPath) && !fs.existsSync(appAsarPath)) {
+            fs.renameSync(appAsarBackupPath, appAsarPath);
+          }
+        } catch (rollbackError) {
+          log('[Updater] Rollback failed: ' + rollbackError.message);
+        }
+        throw copyError;
+      }
   log('[Updater] New app.asar copied successfully');
       
       // Clean up backup file
@@ -264,9 +279,9 @@ async function launchApp() {
 async function main() {
   log('[Updater] Starting update process...');
   // The batch script now waits for the main process to exit, so we just apply the update
-  await applyStagedUpdate();
+  const success = await applyStagedUpdate();
   log('[Updater] External updater completed');
-  process.exit(0);
+  process.exit(success ? 0 : 1);
 }
 
 // Run the updater

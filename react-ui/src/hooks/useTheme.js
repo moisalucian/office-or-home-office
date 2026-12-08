@@ -19,7 +19,7 @@ export const useTheme = () => {
             const systemTheme = await window.electronAPI.getSystemTheme();
             setTheme(systemTheme);
             document.documentElement.setAttribute('data-theme', systemTheme);
-          } catch (error) {
+          } catch {
             console.log('Could not get system theme, defaulting to dark');
             setTheme(THEME_OPTIONS.DARK);
             document.documentElement.setAttribute('data-theme', THEME_OPTIONS.DARK);

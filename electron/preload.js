@@ -12,11 +12,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshWindowBackground: () => ipcRenderer.send('refresh-window-background'),
   resizeWindow: (width, height) => ipcRenderer.send('resize-window', width, height),
   onWindowResize: (callback) => ipcRenderer.on('window-resized', () => callback()),
-  removeWindowResizeListener: (callback) => ipcRenderer.removeListener('window-resized', callback),
+  removeWindowResizeListeners: () => ipcRenderer.removeAllListeners('window-resized'),
   toggleSidebarWindow: (show) => ipcRenderer.send('toggle-sidebar-window', show),
   onSidebarWindowClosed: (callback) => ipcRenderer.on('sidebar-window-closed', () => callback()),
   refreshSidebarActivityLogs: () => ipcRenderer.send('refresh-sidebar-activity-logs'),
   onRefreshActivityLogs: (callback) => ipcRenderer.on('refresh-activity-logs', () => callback()),
+  syncPanelState: (state) => ipcRenderer.send('sync-panel-state', state),
+  togglePlannerWindow: (show) => ipcRenderer.send('toggle-planner-window', show),
+  onPlannerWindowClosed: (callback) => ipcRenderer.on('planner-window-closed', () => callback()),
+  openTeamPlannerWindow: () => ipcRenderer.send('open-team-planner-window'),
+  closeTeamPlannerWindow: () => ipcRenderer.send('close-team-planner-window'),
   
   // New settings APIs
   getSetting: (key, defaultValue) => ipcRenderer.invoke('get-setting', key, defaultValue),
@@ -35,7 +40,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // Auto-update APIs
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
-  downloadAndInstallUpdate: (downloadUrl) => ipcRenderer.invoke('download-and-install-update', downloadUrl),
+  downloadAndInstallUpdate: (downloadUrl, expectedSha256) => ipcRenderer.invoke('download-and-install-update', downloadUrl, expectedSha256),
   extractAndInstallUpdate: (filePath, version) => ipcRenderer.invoke('extract-and-install-update', filePath, version),
   cancelUpdate: () => ipcRenderer.invoke('cancel-update'),
   restartApp: () => ipcRenderer.invoke('restart-app'),
@@ -47,5 +52,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   
   // Firebase configuration APIs
   getFirebaseConfig: () => ipcRenderer.invoke('get-firebase-config'),
-  saveFirebaseConfig: (config) => ipcRenderer.invoke('save-firebase-config', config)
+  saveFirebaseConfig: (config) => ipcRenderer.invoke('save-firebase-config', config),
+  openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
+  getProfile: () => ipcRenderer.invoke('get-local-profile'),
+  saveProfile: (profile) => ipcRenderer.invoke('save-local-profile', profile),
+  clearProfile: () => ipcRenderer.send('clear-local-profile'),
+  resetPlannerWidth: () => ipcRenderer.send('reset-planner-width')
 });

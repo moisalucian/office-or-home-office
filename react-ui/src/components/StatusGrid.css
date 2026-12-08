@@ -1,6 +1,5 @@
 .status-section {
-  margin-top: auto;
-  margin-bottom: 1rem;
+  margin: 0;
 }
 
 .status-title-draggable {
@@ -33,7 +32,7 @@
   justify-content: center;
   gap: 0.25rem;
   padding: 0.5rem 0;
-  max-height: 150px;
+  max-height: 240px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -57,7 +56,7 @@
 }
 
 .container.maximized .status-section {
-  margin-bottom: 2rem;
+  margin-bottom: 0;
 }
 
 .container.maximized .status-grid {

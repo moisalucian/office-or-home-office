@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import { database, initializeFirebase, isFirebaseInitialized, saveFirebaseConfig, getFirebaseConfig } from "./firebase";
+import { database, initializeFirebase, isFirebaseInitialized } from "./firebase";
 import { ref, set, onValue, remove, get } from "firebase/database";
 import "./styles/theme.css";
 import "./styles/layout.css";
@@ -20,12 +20,23 @@ import {
   setCurrentVersion
 } from "./versionCheck";
 import { logStatusChange, getActivityLogs, cleanupOldLogs } from "./activityLogger";
-import { initializeAuth, waitForAuth } from "./auth";
+import { shouldSuppressNotificationPopup } from './domainLogic';
+import { getCurrentUser, initializeAuth, waitForAuth } from "./auth";
+import { cleanupExpiredPlannerDays } from "./planner";
+import {
+  getProfileIdentityKey,
+  isPersonalDetailsFormVisible,
+  validatePersonalDetails
+} from "./domainLogic";
 import {
   subscribeMembers,
   isNameTaken,
   getTeamsList,
   renameMember,
+  getIdentityProfile,
+  claimIdentityProfile,
+  updateIdentityProfile,
+  getOwnedMemberName,
   deleteMember,
   deleteStatusEntry,
   cleanupOldStatuses
@@ -36,6 +47,8 @@ import WindowControls from "./components/WindowControls";
 import StatusGrid from "./components/StatusGrid";
 import ActivityLog from "./components/ActivityLog";
 import MembersManagement from "./components/MembersManagement";
+import PlanningPanel from "./components/PlanningPanel";
+import TeamPlanOverview from "./components/TeamPlanOverview";
 // import Settings from "./components/Settings";
 
 // Hooks
@@ -59,11 +72,16 @@ import {
   updateNotificationSettingsName,
   loadSetting 
 } from "./utils/storageUtils";
-import { STATUS_TYPES, CACHE_DURATION, UPDATE_CHECK_INTERVAL } from "./utils/constants";
+import { CACHE_DURATION } from "./utils/constants";
 
 function App() {
   const [name, setName] = useState("");
+  const [familyName, setFamilyName] = useState("");
+  const [identityKey, setIdentityKey] = useState("");
   const [oldName, setOldName] = useState(null);
+  const [oldIdentityKey, setOldIdentityKey] = useState("");
+  const [identityCollision, setIdentityCollision] = useState(null);
+  const profileEditSnapshotRef = useRef(null);
   const [team, setTeam] = useState("");
   const [members, setMembers] = useState({});
   const [teamSuggestionsOpen, setTeamSuggestionsOpen] = useState(false);
@@ -81,6 +99,7 @@ function App() {
   const [teamMultiPickerOpen, setTeamMultiPickerOpen] = useState(false);
   const [statuses, setStatuses] = useState({});
   const [isNameSaved, setIsNameSaved] = useState(false);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [statusColor, setStatusColor] = useState('');
   const statusMessageTimeoutRef = useRef(null);
@@ -91,7 +110,26 @@ function App() {
   const [showUpdateNotification, setShowUpdateNotification] = useState(false);
   const [postUpdateState, setPostUpdateState] = useState(null);
   const [showPostUpdateNotification, setShowPostUpdateNotification] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    return localStorage.getItem('sidebarOpen') === 'true';
+  });
+  const [plannerOpen, setPlannerOpen] = useState(() => {
+    return localStorage.getItem('plannerOpen') === 'true';
+  });
+  const [plannerEnabled, setPlannerEnabled] = useState(() => {
+    return loadSetting('planAheadEnabled', false);
+  });
+  const [plannerDefaults, setPlannerDefaults] = useState({});
+  const [plannerDays, setPlannerDays] = useState({});
+  const effectivePlannerDefaults = useMemo(() => {
+    if (plannerEnabled) return plannerDefaults;
+    return Object.fromEntries(
+      Object.entries(plannerDefaults).map(([user, defaults]) => [
+        user,
+        { ...defaults, enabled: false }
+      ])
+    );
+  }, [plannerEnabled, plannerDefaults]);
   const [userManuallyResized, setUserManuallyResized] = useState(false);
 
   // Helper function to set status message with automatic timeout (using useRef for stability)
@@ -112,6 +150,10 @@ function App() {
       statusMessageTimeoutRef.current = null;
     }, timeout);
   }, []);
+  const handlePlannerError = useCallback((error) => {
+    console.error('Planner error:', error);
+    setStatusMessageWithTimeout('An error occurred while updating your plan.', 'red');
+  }, [setStatusMessageWithTimeout]);
 
   // Listen for download progress events from Electron
   useEffect(() => {
@@ -139,6 +181,10 @@ function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = localStorage.getItem('sidebarWidth');
     return saved ? parseInt(saved) : 600; // Default to 600px for optimal 7-day table viewing
+  });
+  const [plannerWidth, setPlannerWidth] = useState(() => {
+    const saved = localStorage.getItem('plannerWidth');
+    return saved ? parseInt(saved) : 600;
   });
   const [activityLogs, setActivityLogs] = useState([]);
   const [activityLogsCache, setActivityLogsCache] = useState(null);
@@ -177,6 +223,21 @@ function App() {
     handleDefaultLaunchOptionChange
   } = useWindowState();
 
+  useEffect(() => {
+    if (!isMaximized || (!sidebarOpen && !plannerOpen)) return;
+    const availablePerPanel = Math.max(460, (window.innerWidth - 480) / (sidebarOpen && plannerOpen ? 2 : 1));
+    if (sidebarOpen && sidebarWidth > availablePerPanel) {
+      const width = Math.floor(availablePerPanel);
+      setSidebarWidth(width);
+      localStorage.setItem('sidebarWidth', String(width));
+    }
+    if (plannerOpen && plannerWidth > availablePerPanel) {
+      const width = Math.floor(availablePerPanel);
+      setPlannerWidth(width);
+      localStorage.setItem('plannerWidth', String(width));
+    }
+  }, [isMaximized, sidebarOpen, plannerOpen, sidebarWidth, plannerWidth]);
+
   // Track manual window resizing and reset when maximized state changes
   useEffect(() => {
     // Reset manual resize flag when toggling maximize/windowed mode
@@ -195,20 +256,11 @@ function App() {
     };
 
     window.electronAPI.onWindowResize(handleResize);
-    
-    return () => {
-      if (window.electronAPI?.removeWindowResizeListener) {
-        window.electronAPI.removeWindowResizeListener(handleResize);
-      }
-    };
+    return () => window.electronAPI?.removeWindowResizeListeners();
   }, [isMaximized]);
 
   // Simple refresh trigger for midnight updates
-  const [midnightRefreshTrigger, setMidnightRefreshTrigger] = useState(0);
-
-  // Calculate dates for status submission (will recalculate on component re-render after midnight)
-  const statusTargetDate = getStatusTargetDate();
-  const statusTargetDayName = getStatusTargetDayName();
+  const [, setMidnightRefreshTrigger] = useState(0);
   
   // Calculate dates for StatusGrid display (legacy, kept for StatusGrid component)
   const tomorrow = getTomorrowDate();
@@ -226,6 +278,12 @@ function App() {
     // Force re-render of ActivityLog by updating a dummy state
     // This ensures the ActivityLog component picks up the reset split position
     window.dispatchEvent(new CustomEvent('resetActivityLogLayout'));
+  }, []);
+
+  const resetPlannerLayout = useCallback(() => {
+    setPlannerWidth(600);
+    localStorage.setItem('plannerWidth', '600');
+    window.electronAPI?.resetPlannerWidth();
   }, []);
   
   // Load activity logs when needed with caching
@@ -279,9 +337,6 @@ function App() {
 
   // Update body class based on maximized state
   useEffect(() => {
-    // Reset sidebar state when switching modes to avoid inconsistency
-    setSidebarOpen(false);
-    
     if (isMaximized) {
       document.body.classList.add('maximized');
       document.body.style.borderRadius = '0px';
@@ -398,6 +453,32 @@ function App() {
 
   // Check if this is the sidebar window
   const isSidebarWindow = window.location.hash === '#sidebar';
+  const isPlannerWindow = window.location.hash === '#planner';
+  const isTeamPlannerWindow = window.location.hash === '#team-planner';
+  const effectiveStatuses = useMemo(() => {
+    const targetDate = getStatusTargetDate();
+    const merged = { ...statuses };
+
+    Object.entries(plannerDays).forEach(([user, plans]) => {
+      const exactPlan = plans?.[targetDate];
+      const alreadyConfirmed = merged[user]?.date === targetDate;
+      if (
+        plannerEnabled
+        && !alreadyConfirmed
+        && exactPlan?.source === 'explicit'
+        && exactPlan.status
+        && exactPlan.status !== 'empty'
+      ) {
+        merged[user] = {
+          date: targetDate,
+          status: exactPlan.status,
+          updatedAt: exactPlan.updatedAt
+        };
+      }
+    });
+
+    return merged;
+  }, [statuses, plannerDays, plannerEnabled]);
   
   // Use ref to always get current name value in popup handler
   const nameRef = useRef(name);
@@ -408,51 +489,83 @@ function App() {
 
   // Calculate optimal window height based on content
   const calculateOptimalHeightCallback = useCallback(() => {
-    return calculateOptimalHeight(statuses, tomorrow);
-  }, [statuses, tomorrow]);
+    return calculateOptimalHeight(effectiveStatuses, tomorrow);
+  }, [effectiveStatuses, tomorrow]);
 
   useEffect(() => {
     // Only auto-resize if user hasn't manually resized and window is not maximized
-    if (window.electronAPI?.resizeWindow && !isMaximized && !userManuallyResized) {
+    if (
+      !isSidebarWindow
+      && !isPlannerWindow
+      && !isTeamPlannerWindow
+      && window.electronAPI?.resizeWindow
+      && !isMaximized
+      && !userManuallyResized
+    ) {
       const optimalHeight = calculateOptimalHeightCallback();
       console.log('Auto-resizing window to:', 940, optimalHeight);
       window.electronAPI.resizeWindow(940, optimalHeight);
     }
-  }, [statuses, isMaximized, calculateOptimalHeightCallback, userManuallyResized]);
+  }, [
+    statuses,
+    isMaximized,
+    calculateOptimalHeightCallback,
+    userManuallyResized,
+    isSidebarWindow,
+    isPlannerWindow,
+    isTeamPlannerWindow
+  ]);
 
   useEffect(() => {
-    const savedName = loadSetting("username");
-    const savedTeam = loadSetting("userteam");
-    if (savedName) {
-      setName(savedName);
-      setOldName(savedName);
-      setTeam(savedTeam || "");
-      setIsNameSaved(true);
-      // Load notifications for the saved user
-      const loaded = loadNotificationSettings(savedName);
-      setNotifications(loaded);
-    }
+    let cancelled = false;
+    const restoreProfile = async () => {
+      let savedName = loadSetting("username");
+      let savedFamilyName = loadSetting("familyName", "");
+      let savedIdentityKey = loadSetting("identityKey", "");
+      let savedTeam = loadSetting("userteam");
+      if ((!savedName || !savedFamilyName || !savedTeam) && window.electronAPI?.getProfile) {
+        const profile = await window.electronAPI.getProfile();
+        savedName = savedName || profile?.name || '';
+        savedFamilyName = savedFamilyName || profile?.familyName || '';
+        savedIdentityKey = savedIdentityKey || profile?.identityKey || '';
+        savedTeam = savedTeam || profile?.team || '';
+      }
+      if (cancelled) return;
+      if (savedName) {
+        setName(savedName);
+        setFamilyName(savedFamilyName);
+        setIdentityKey(savedIdentityKey);
+        setOldName(savedName);
+        setOldIdentityKey(savedIdentityKey);
+        setTeam(savedTeam || "");
+        setIsNameSaved(Boolean(savedFamilyName));
+        setNotifications(loadNotificationSettings(savedName));
+      }
 
-    // Default "Dashboard for Team(s)" to the user's own team the very first time only -
-    // once they've explicitly picked a filter (including "All Teams"), that choice is remembered instead.
-    if (!localStorage.getItem('selectedTeamFilter') && savedTeam) {
-      setSelectedTeamFilter(savedTeam);
-      localStorage.setItem('selectedTeamFilter', savedTeam);
-    }
+      if (!localStorage.getItem('selectedTeamFilter') && savedTeam) {
+        setSelectedTeamFilter(savedTeam);
+        localStorage.setItem('selectedTeamFilter', savedTeam);
+      }
+    };
+    restoreProfile();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Nudge existing users (saved before the team feature existed) to add a team once
   useEffect(() => {
     if (isNameSaved && !team) {
       const nudgeTimer = setTimeout(() => {
-        setStatusMessageWithTimeout('You need to select or create a team tag. Click "Edit Name/Team" to add yours.', 'red', 6000);
+        setStatusMessageWithTimeout('You need to select or create a team tag. Click "Edit Personal Details" to add yours.', 'red', 6000);
       }, 1500);
       return () => clearTimeout(nudgeTimer);
     }
-  }, [isNameSaved]);
+  }, [isNameSaved, team, setStatusMessageWithTimeout]);
 
   // Initialize anonymous authentication on app startup
   useEffect(() => {
+    if (!firebaseConfigured) return;
     const authenticateUser = async () => {
       try {
         await initializeAuth();
@@ -464,7 +577,107 @@ function App() {
     };
 
     authenticateUser();
-  }, []);
+  }, [firebaseConfigured]);
+
+  useEffect(() => {
+    if (!firebaseConfigured || !database || !name) return;
+    let cancelled = false;
+    const upgradeOwnedProfile = async () => {
+      try {
+        await waitForAuth();
+        const member = members[name];
+        const ownerUid = getCurrentUser()?.uid;
+        if (!cancelled && ownerUid && member && isNameSaved) {
+          const expectedTeam = member.team || team;
+          const memberNeedsRepair = (
+            member.ownerUid !== ownerUid
+            || member.givenName !== name
+            || member.familyName !== familyName
+            || member.identityKey !== identityKey
+            || member.displayName !== name
+          );
+          if (memberNeedsRepair) {
+            await renameMember(
+              name,
+              name,
+              expectedTeam,
+              ownerUid,
+              { givenName: name, familyName, identityKey }
+            );
+          }
+
+          if (familyName && identityKey) {
+            const profile = await getIdentityProfile(identityKey);
+            const profileNeedsRepair = (
+              profile?.ownerUid !== ownerUid
+              || profile?.givenName !== name
+              || profile?.familyName !== familyName
+              || profile?.userName !== name
+              || profile?.team !== expectedTeam
+            );
+            if (profileNeedsRepair) {
+              await updateIdentityProfile(identityKey, {
+                identityKey,
+                givenName: name,
+                familyName,
+                team: expectedTeam,
+                ownerUid
+              });
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Could not upgrade profile ownership:', error);
+      }
+    };
+    upgradeOwnedProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseConfigured, name, familyName, identityKey, team, members, isNameSaved]);
+
+  useEffect(() => {
+    if (
+      !firebaseConfigured
+      || isNameSaved
+      || isEditingProfile
+      || Object.keys(members).length === 0
+    ) return;
+    let cancelled = false;
+    const recoverOwnedProfile = async () => {
+      await waitForAuth();
+      const ownerUid = getCurrentUser()?.uid;
+      const ownedName = getOwnedMemberName(members, ownerUid);
+      if (cancelled || !ownedName) return;
+
+      const ownedTeam = members[ownedName]?.team || '';
+      const ownedMember = members[ownedName] || {};
+      setName(ownedName);
+      setFamilyName(ownedMember.familyName || '');
+      setIdentityKey(ownedMember.identityKey || '');
+      setOldName(ownedName);
+      setOldIdentityKey(ownedMember.identityKey || '');
+      setTeam(ownedTeam);
+      setIsNameSaved(Boolean(ownedMember.familyName));
+      localStorage.setItem('username', ownedName);
+      localStorage.setItem('familyName', ownedMember.familyName || '');
+      localStorage.setItem('identityKey', ownedMember.identityKey || '');
+      localStorage.setItem('userteam', ownedTeam);
+      setNotifications(loadNotificationSettings(ownedName));
+      await window.electronAPI?.saveProfile({
+        name: ownedName,
+        familyName: ownedMember.familyName || '',
+        identityKey: ownedMember.identityKey || '',
+        team: ownedTeam
+      });
+    };
+    recoverOwnedProfile().catch((error) => {
+      console.error('Could not recover owned profile:', error);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseConfigured, members, isNameSaved, isEditingProfile]);
 
   useEffect(() => {
     // Only set up Firebase listener if Firebase is configured
@@ -472,20 +685,145 @@ function App() {
       return;
     }
 
-    const statusesRef = ref(database, "statuses");
-    const unsubscribe = onValue(statusesRef, (snapshot) => {
-      const data = snapshot.val() || {};
-      setStatuses(data);
-      
-      // Refresh activity logs if sidebar is open to show real-time updates
-      if (sidebarOpen) {
-        loadActivityLogs();
-      }
+    let unsubscribe = null;
+    let cancelled = false;
+    waitForAuth().then(() => {
+      if (cancelled) return;
+      const statusesRef = ref(database, "statuses");
+      unsubscribe = onValue(statusesRef, (snapshot) => {
+        setStatuses(snapshot.val() || {});
+      }, (error) => {
+        console.error('Could not subscribe to statuses:', error);
+      });
+    }).catch((error) => {
+      console.error('Could not authenticate for status subscription:', error);
     });
-    
-    // Cleanup function to unsubscribe from Firebase listener
-    return () => unsubscribe();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
   }, [firebaseConfigured]);
+
+  useEffect(() => {
+    if (!firebaseConfigured || !database) return undefined;
+    let unsubscribe = null;
+    let cancelled = false;
+    waitForAuth().then(() => {
+      if (cancelled) return;
+      unsubscribe = onValue(ref(database, 'activityLogs'), async () => {
+        if (!isSidebarWindow && !sidebarOpen) return;
+        try {
+          const logs = await getActivityLogs();
+          setActivityLogs(logs);
+          setActivityLogsCache(logs);
+          setLastCacheTime(Date.now());
+        } catch (error) {
+          console.error('Error refreshing activity logs:', error);
+        }
+      }, (error) => {
+        console.error('Could not subscribe to activity logs:', error);
+      });
+    }).catch((error) => {
+      console.error('Could not authenticate for activity subscription:', error);
+    });
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [firebaseConfigured, isSidebarWindow, sidebarOpen]);
+
+  useEffect(() => {
+    if (!firebaseConfigured || !database) {
+      return;
+    }
+
+    let unsubscribeDefaults = null;
+    let unsubscribeDays = null;
+    let cancelled = false;
+    waitForAuth().then(() => {
+      if (cancelled) return;
+      unsubscribeDefaults = onValue(ref(database, 'plannerDefaults'), (snapshot) => {
+        setPlannerDefaults(snapshot.val() || {});
+      }, (error) => {
+        console.error('Could not subscribe to planner defaults:', error);
+      });
+      unsubscribeDays = onValue(ref(database, 'plannerDays'), (snapshot) => {
+        setPlannerDays(snapshot.val() || {});
+      }, (error) => {
+        console.error('Could not subscribe to planner days:', error);
+      });
+    }).catch((error) => {
+      console.error('Could not authenticate for planner subscriptions:', error);
+    });
+
+    return () => {
+      cancelled = true;
+      if (unsubscribeDefaults) unsubscribeDefaults();
+      if (unsubscribeDays) unsubscribeDays();
+    };
+  }, [firebaseConfigured]);
+
+  useEffect(() => {
+    if (
+      isSidebarWindow
+      || isPlannerWindow
+      || isTeamPlannerWindow
+      || !firebaseConfigured
+      || !database
+      || !name
+    ) {
+      return;
+    }
+
+    const targetDate = getStatusTargetDate();
+    if (!plannerEnabled) return;
+    const exactPlan = plannerDays[name]?.[targetDate];
+    if (
+      !exactPlan
+      || exactPlan.source !== 'explicit'
+      || !exactPlan.status
+      || exactPlan.status === 'empty'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const promoteExplicitPlan = async () => {
+      try {
+        await waitForAuth();
+        const userRef = ref(database, `statuses/${name}`);
+        const current = await get(userRef);
+        const currentData = current.val();
+        if (cancelled || currentData?.date === targetDate) return;
+
+        await set(userRef, {
+          date: targetDate,
+          status: exactPlan.status,
+          updatedAt: getHumanReadableTimestamp(),
+          source: 'planner'
+        });
+        await logStatusChange(name, exactPlan.status, targetDate);
+        setActivityLogsCache(null);
+      } catch (error) {
+        console.error('Error promoting tomorrow planner status:', error);
+      }
+    };
+
+    promoteExplicitPlan();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    firebaseConfigured,
+    name,
+    plannerDays,
+    plannerEnabled,
+    isSidebarWindow,
+    isPlannerWindow,
+    isTeamPlannerWindow
+  ]);
 
   // Listen for the team/member registry (used for duplicate-name checks and team filtering)
   useEffect(() => {
@@ -510,13 +848,16 @@ function App() {
       hadMembershipRef.current = false;
       localStorage.removeItem('username');
       localStorage.removeItem('userteam');
+      window.electronAPI?.clearProfile();
       setIsNameSaved(false);
+      setIsEditingProfile(false);
+      profileEditSnapshotRef.current = null;
       setName('');
       setTeam('');
       setOldName(null);
       setStatusMessageWithTimeout('Your profile was removed by a teammate. Please set up your name and team again.', 'red', 8000);
     }
-  }, [members, isNameSaved, name]);
+  }, [members, isNameSaved, name, setStatusMessageWithTimeout]);
 
   const teamsList = useMemo(() => getTeamsList(members), [members]);
 
@@ -547,6 +888,39 @@ function App() {
     });
   };
 
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key === 'planAheadEnabled') {
+        setPlannerEnabled(event.newValue === 'true');
+      }
+      if (event.key === 'selectedTeamFilter') {
+        setSelectedTeamFilter(event.newValue || 'ALL');
+      }
+      if (event.key === 'selectedTeamsMulti') {
+        try {
+          setSelectedTeamsMulti(event.newValue ? JSON.parse(event.newValue) : []);
+        } catch {
+          setSelectedTeamsMulti([]);
+        }
+      }
+      if (event.key === 'sidebarOpen') {
+        setSidebarOpen(event.newValue === 'true');
+      }
+      if (event.key === 'plannerOpen') {
+        setPlannerOpen(event.newValue === 'true');
+      }
+      if (event.key === 'sidebarWidth' && event.newValue) {
+        setSidebarWidth(parseInt(event.newValue));
+      }
+      if (event.key === 'plannerWidth' && event.newValue) {
+        setPlannerWidth(parseInt(event.newValue));
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   // Auto-refresh at midnight to handle day transitions
   useEffect(() => {
     const setupMidnightRefresh = () => {
@@ -566,7 +940,8 @@ function App() {
         if (database) {
           try {
             const removedCount = await cleanupOldStatuses();
-            console.log(`Firebase cleanup complete: removed ${removedCount} old status entries`);
+            const removedPlans = await cleanupExpiredPlannerDays();
+            console.log(`Firebase cleanup complete: removed ${removedCount} old status entries and ${removedPlans} expired plans`);
           } catch (error) {
             console.error('Error during Firebase cleanup:', error);
           }
@@ -590,10 +965,15 @@ function App() {
     };
     
     // Only set up midnight refresh if Firebase is configured
-    if (firebaseConfigured) {
+    if (
+      firebaseConfigured
+      && !isSidebarWindow
+      && !isPlannerWindow
+      && !isTeamPlannerWindow
+    ) {
       return setupMidnightRefresh();
     }
-  }, [firebaseConfigured, database]);
+  }, [firebaseConfigured, isSidebarWindow, isPlannerWindow, isTeamPlannerWindow]);
 
   useEffect(() => {
     if (name) {
@@ -619,6 +999,10 @@ function App() {
   }, [notifications, name]);
 
   useEffect(() => {
+    if (isSidebarWindow || isPlannerWindow || isTeamPlannerWindow) {
+      return;
+    }
+
     let timeoutId;
     let intervalId;
 
@@ -629,6 +1013,18 @@ function App() {
 
       notifications.forEach((n) => {
         if (n.time === currentTime && n.days.includes(currentDay)) {
+          const targetDate = getStatusTargetDate();
+          const exactPlan = plannerDays[name]?.[targetDate];
+          const planIsPromoted = statuses[name]?.date === targetDate;
+          if (shouldSuppressNotificationPopup({
+            plannerEnabled,
+            targetDate,
+            exactPlan,
+            currentStatus: planIsPromoted ? statuses[name] : null
+          })) {
+            return;
+          }
+
           if (window?.electronAPI?.sendNotificationPopup) {
             window.electronAPI.sendNotificationPopup();
           }
@@ -656,7 +1052,16 @@ function App() {
       if (timeoutId) clearTimeout(timeoutId);
       if (intervalId) clearInterval(intervalId);
     };
-  }, [notifications]);
+  }, [
+    notifications,
+    name,
+    plannerDays,
+    statuses,
+    plannerEnabled,
+    isSidebarWindow,
+    isPlannerWindow,
+    isTeamPlannerWindow
+  ]);
 
   useEffect(() => {
     if (!window.electronAPI?.onPopupStatus) return;
@@ -750,16 +1155,38 @@ function App() {
         window.electronAPI.removeAllPopupStatusListeners();
       }
     };
-  }, [firebaseConfigured, database]); // Add dependencies to ensure handler has access to Firebase
+  }, [
+    firebaseConfigured,
+    loadActivityLogs,
+    setStatusMessageWithTimeout,
+    sidebarOpen
+  ]);
 
-  // Close sidebar window when switching to maximized mode
   useEffect(() => {
-    if (isMaximized && sidebarOpen) {
-      if (window.electronAPI?.toggleSidebarWindow) {
-        window.electronAPI.toggleSidebarWindow(false);
-      }
+    if (isSidebarWindow || isPlannerWindow || isTeamPlannerWindow) return;
+    window.electronAPI?.syncPanelState({ sidebar: sidebarOpen, planner: plannerOpen });
+  }, [sidebarOpen, plannerOpen, isSidebarWindow, isPlannerWindow, isTeamPlannerWindow]);
+
+  useEffect(() => {
+    if (isSidebarWindow || isPlannerWindow || isTeamPlannerWindow) return;
+    if (!isMaximized) {
+      const timer = setTimeout(() => {
+        window.electronAPI?.syncPanelState({ sidebar: sidebarOpen, planner: plannerOpen });
+      }, 260);
+      return () => clearTimeout(timer);
     }
-  }, [isMaximized, sidebarOpen]);
+  }, [isMaximized, sidebarOpen, plannerOpen, isSidebarWindow, isPlannerWindow, isTeamPlannerWindow]);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onRefreshActivityLogs) {
+      return;
+    }
+
+    window.electronAPI.onRefreshActivityLogs(() => {
+      setActivityLogsCache(null);
+      loadActivityLogs();
+    });
+  }, [loadActivityLogs]);
 
   // Listen for sidebar window being closed externally
   useEffect(() => {
@@ -767,13 +1194,29 @@ function App() {
 
     const handleSidebarClosed = () => {
       setSidebarOpen(false);
+      localStorage.setItem('sidebarOpen', 'false');
     };
 
     window.electronAPI.onSidebarWindowClosed(handleSidebarClosed);
   }, []);
 
+  useEffect(() => {
+    if (!window.electronAPI?.onPlannerWindowClosed) return;
+
+    const handlePlannerClosed = () => {
+      setPlannerOpen(false);
+      localStorage.setItem('plannerOpen', 'false');
+    };
+
+    window.electronAPI.onPlannerWindowClosed(handlePlannerClosed);
+  }, []);
+
   // Version checking effect
   useEffect(() => {
+    if (isSidebarWindow || isPlannerWindow || isTeamPlannerWindow) {
+      return;
+    }
+
     const checkVersion = async () => {
       if (shouldCheckForUpdates()) {
         const result = await checkForUpdates();
@@ -806,7 +1249,7 @@ function App() {
             
             // Show post-update notification with the actual new version
             setPostUpdateState({
-              success: true,
+              success: updateState.success === true,
               version: updateState.version,
               timestamp: updateState.timestamp
             });
@@ -828,7 +1271,7 @@ function App() {
     const interval = setInterval(checkVersion, 2 * 60 * 60 * 1000);
     
     return () => clearInterval(interval);
-  }, []);
+  }, [isSidebarWindow, isPlannerWindow, isTeamPlannerWindow]);
 
   const saveStatus = async (status) => {
     if (!name) {
@@ -905,23 +1348,102 @@ function App() {
     }
   };
 
-  const handleSaveName = async () => {
+  const handleSaveName = async (recoverIdentity = false) => {
     const trimmedName = name.trim();
+    const trimmedFamilyName = familyName.trim();
     const trimmedTeam = team.trim();
+    const nextIdentityKey = getProfileIdentityKey(trimmedName, trimmedFamilyName);
 
-    if (!trimmedName) {
-      alert("Please enter a name.");
+    const validationError = validatePersonalDetails({
+      givenName: trimmedName,
+      familyName: trimmedFamilyName,
+      team: trimmedTeam
+    });
+    if (validationError) {
+      setStatusMessageWithTimeout(validationError, 'red');
+      return;
+    }
+
+    let existingIdentity = await getIdentityProfile(nextIdentityKey);
+    if (existingIdentity && !recoverIdentity && existingIdentity.identityKey !== oldIdentityKey) {
+      setIdentityCollision(existingIdentity);
+      return;
+    }
+
+    if (existingIdentity && recoverIdentity) {
+      if (existingIdentity.userName !== trimmedName && isNameTaken(existingIdentity.userName, oldName, members, statuses)) {
+        setStatusMessageWithTimeout(
+          `The profile for "${trimmedName} ${trimmedFamilyName}" is already registered. Use its original details or choose different Given/Family Names.`,
+          'red'
+        );
+        return;
+      }
+      const restoredName = existingIdentity.userName || trimmedName;
+      const restoredTeam = members[restoredName]?.team || existingIdentity.team || trimmedTeam;
+      await renameMember(
+        restoredName,
+        restoredName,
+        restoredTeam,
+        getCurrentUser()?.uid,
+        {
+          givenName: restoredName,
+          familyName: existingIdentity.familyName || trimmedFamilyName,
+          identityKey: existingIdentity.identityKey || nextIdentityKey
+        }
+      );
+      localStorage.setItem("username", restoredName);
+      localStorage.setItem("familyName", existingIdentity.familyName || trimmedFamilyName);
+      localStorage.setItem("identityKey", existingIdentity.identityKey || nextIdentityKey);
+      localStorage.setItem("userteam", restoredTeam);
+      await window.electronAPI?.saveProfile({
+        name: restoredName,
+        familyName: existingIdentity.familyName || trimmedFamilyName,
+        identityKey: existingIdentity.identityKey || nextIdentityKey,
+        team: restoredTeam
+      });
+      setName(restoredName);
+      setFamilyName(existingIdentity.familyName || trimmedFamilyName);
+      setIdentityKey(existingIdentity.identityKey || nextIdentityKey);
+      setOldName(restoredName);
+      setOldIdentityKey(existingIdentity.identityKey || nextIdentityKey);
+      setTeam(restoredTeam);
+      await updateIdentityProfile(
+        existingIdentity.identityKey || nextIdentityKey,
+        {
+          identityKey: existingIdentity.identityKey || nextIdentityKey,
+          givenName: restoredName,
+          familyName: existingIdentity.familyName || trimmedFamilyName,
+          team: restoredTeam,
+          ownerUid: getCurrentUser()?.uid
+        }
+      );
+      setIsNameSaved(true);
+      setIsEditingProfile(false);
+      profileEditSnapshotRef.current = null;
+      setIdentityCollision(null);
       return;
     }
 
     if (isNameTaken(trimmedName, oldName, members, statuses)) {
-      setStatusMessageWithTimeout(`The name "${trimmedName}" is already used by another team member. Please choose a different name.`, 'red');
+      setStatusMessageWithTimeout(
+        `Given Name "${trimmedName}" is already visible in the team. Please enter a distinguishable Given Name or recover the existing profile.`,
+        'red'
+      );
       return;
     }
 
-    if (!trimmedTeam) {
-      setStatusMessageWithTimeout('You need to select or create a team tag.', 'red');
-      return;
+    if (!existingIdentity) {
+      const claimed = await claimIdentityProfile({
+        identityKey: nextIdentityKey,
+        givenName: trimmedName,
+        familyName: trimmedFamilyName,
+        team: trimmedTeam,
+        ownerUid: getCurrentUser()?.uid
+      });
+      if (claimed.collision) {
+        setIdentityCollision(claimed.profile);
+        return;
+      }
     }
 
     if (oldName && oldName !== trimmedName) {
@@ -946,18 +1468,51 @@ function App() {
     }
 
     try {
-      await renameMember(oldName, trimmedName, trimmedTeam);
+      await renameMember(
+        oldName,
+        trimmedName,
+        trimmedTeam,
+        getCurrentUser()?.uid,
+        { givenName: trimmedName, familyName: trimmedFamilyName, identityKey: nextIdentityKey }
+      );
     } catch (err) {
       console.error("Error saving team/member info:", err);
       setStatusMessageWithTimeout("An error occurred while saving your team.", 'red');
+      return;
+    }
+
+    if (existingIdentity || oldIdentityKey) {
+      await updateIdentityProfile(oldIdentityKey, {
+        identityKey: nextIdentityKey,
+        givenName: trimmedName,
+        familyName: trimmedFamilyName,
+        team: trimmedTeam,
+        ownerUid: getCurrentUser()?.uid
+      });
     }
 
     localStorage.setItem("username", trimmedName);
+    localStorage.setItem("familyName", trimmedFamilyName);
+    localStorage.setItem("identityKey", nextIdentityKey);
     localStorage.setItem("userteam", trimmedTeam);
+    const profileResult = await window.electronAPI?.saveProfile({
+      name: trimmedName,
+      familyName: trimmedFamilyName,
+      identityKey: nextIdentityKey,
+      team: trimmedTeam
+    });
+    if (profileResult && !profileResult.success) {
+      console.error('Error saving local profile backup:', profileResult.error);
+    }
     setName(trimmedName);
+    setFamilyName(trimmedFamilyName);
+    setIdentityKey(nextIdentityKey);
     setTeam(trimmedTeam);
     setIsNameSaved(true);
+    setIsEditingProfile(false);
     setOldName(trimmedName);
+    setOldIdentityKey(nextIdentityKey);
+    setIdentityCollision(null);
     setTeamSuggestionsOpen(false);
 
     // Default the team dashboard filter to their own team the very first time only
@@ -968,18 +1523,34 @@ function App() {
   };
 
   const handleEditNameTeam = () => {
+    profileEditSnapshotRef.current = {
+      name,
+      familyName,
+      team,
+      identityKey
+    };
     setOldName(name);
+    setOldIdentityKey(identityKey);
+    setIsEditingProfile(true);
     setIsNameSaved(false);
   };
 
-  // Listen for sound errors
-  useEffect(() => {
-    if (window.electronAPI?.onSoundError) {
-      window.electronAPI.onSoundError((errorMessage) => {
-        alert(`Sound Error: ${errorMessage}\n\nPlease add the sound files to the electron/sounds/ folder.`);
-      });
+  const handleCancelPersonalDetails = () => {
+    const snapshot = profileEditSnapshotRef.current;
+    if (snapshot) {
+      setName(snapshot.name);
+      setFamilyName(snapshot.familyName);
+      setTeam(snapshot.team);
+      setIdentityKey(snapshot.identityKey);
+      setOldName(snapshot.name);
+      setOldIdentityKey(snapshot.identityKey);
     }
-  }, []);
+    profileEditSnapshotRef.current = null;
+    setIdentityCollision(null);
+    setTeamSuggestionsOpen(false);
+    setIsEditingProfile(false);
+    setIsNameSaved(Boolean(snapshot?.familyName));
+  };
 
   const addNotification = () => {
     setNotifications([...notifications, { time: "", days: [] }]);
@@ -1040,11 +1611,19 @@ function App() {
         // Reset progress
         setUpdateProgress({ phase: 'downloading', percent: 0, message: 'Starting download...' });
         // Call the actual download function
-        await downloadAndInstallUpdate(updateInfo.downloadUrl, updateInfo.latestVersion);
+        await downloadAndInstallUpdate(
+          updateInfo.downloadUrl,
+          updateInfo.latestVersion,
+          updateInfo.downloadSha256
+        );
         // The app should restart after successful update
       } else {
         console.log('[App] No download URL, opening repository page.');
-        window.open('https://github.com/moisalucian/office-or-home-office/releases/latest', '_blank');
+        if (window.electronAPI?.openExternalUrl) {
+          await window.electronAPI.openExternalUrl(
+            'https://github.com/moisalucian/office-or-home-office/releases/latest'
+          );
+        }
         throw new Error('Auto-update not available, opened download page');
       }
     } catch (error) {
@@ -1095,7 +1674,10 @@ function App() {
   };
 
   const handlePostUpdateManual = () => {
-    window.open('https://github.com/moisalucian/office-or-home-office/releases/latest', '_blank');
+    const url = 'https://github.com/moisalucian/office-or-home-office/releases/latest';
+    if (window.electronAPI?.openExternalUrl) {
+      window.electronAPI.openExternalUrl(url);
+    }
   };
 
   // Firebase configuration handlers
@@ -1208,10 +1790,11 @@ function App() {
   const handleRunCleanupNow = async () => {
     const removedStatuses = await cleanupOldStatuses();
     const removedLogs = await cleanupOldLogs();
+    const removedPlans = await cleanupExpiredPlannerDays();
     // Refresh in-memory data so the UI reflects what was just cleaned up
     setActivityLogsCache(null);
     await loadActivityLogs();
-    return { removedStatuses, removedLogs: removedLogs || 0 };
+    return { removedStatuses, removedLogs: removedLogs || 0, removedPlans };
   };
 
   // Settings and theme integration useEffect
@@ -1237,23 +1820,24 @@ function App() {
     
     setIsToggling(true);
     try {
-      if (isMaximized) {
-        setSidebarOpen(!sidebarOpen);
-      } else {
-        // For normal mode, toggle satellite window
-        const newState = !sidebarOpen;
-        setSidebarOpen(newState);
-        if (window.electronAPI?.toggleSidebarWindow) {
-          await window.electronAPI.toggleSidebarWindow(newState);
-        }
-      }
+      const newState = !sidebarOpen;
+      setSidebarOpen(newState);
+      localStorage.setItem('sidebarOpen', String(newState));
     } catch (error) {
       console.error('Error toggling sidebar:', error);
     } finally {
       // Shorter delay to reduce flickering
       setTimeout(() => setIsToggling(false), 100);
     }
-  }, [isToggling, isMaximized, sidebarOpen]);
+  }, [isToggling, sidebarOpen]);
+
+  const togglePlanner = useCallback(() => {
+    setPlannerOpen((open) => {
+      const next = !open;
+      localStorage.setItem('plannerOpen', String(next));
+      return next;
+    });
+  }, []);
 
   // Cleanup effect for sidebar resize
   useEffect(() => {
@@ -1273,130 +1857,6 @@ function App() {
 
   // Special render for sidebar window
   if (isSidebarWindow) {
-    const [isLoading, setIsLoading] = useState(true);
-    
-    // Initialize theme for sidebar window
-    useEffect(() => {
-      const initSidebarTheme = async () => {
-        const savedTheme = localStorage.getItem('theme') || 'dark';
-        
-        if (savedTheme === 'system') {
-          try {
-            const systemTheme = await window.electronAPI.getSystemTheme();
-            document.documentElement.setAttribute('data-theme', systemTheme);
-          } catch (error) {
-            console.log('Could not get system theme for sidebar, defaulting to dark');
-            document.documentElement.setAttribute('data-theme', 'dark');
-          }
-        } else {
-          document.documentElement.setAttribute('data-theme', savedTheme);
-        }
-      };
-      
-      // Listen for theme changes from main process
-      const handleThemeChange = (newTheme) => {
-        document.documentElement.setAttribute('data-theme', newTheme);
-      };
-      
-      if (window.electronAPI?.onThemeChanged) {
-        window.electronAPI.onThemeChanged(handleThemeChange);
-      }
-      
-      initSidebarTheme();
-    }, []);
-    
-    // Load activity logs when satellite window opens
-    useEffect(() => {
-      const loadData = async () => {
-        try {
-          // Show window immediately, load data in background
-          setIsLoading(false);
-          
-          // Ensure Firebase is initialized first
-          if (!isFirebaseInitialized()) {
-            // Try to initialize Firebase for sidebar window
-            const config = await getFirebaseConfig();
-            if (config && Object.keys(config).length > 0) {
-              await initializeFirebase(config);
-            }
-          }
-          
-          // Load activity logs with fresh data
-          const logs = await getActivityLogs();
-          setActivityLogs(logs);
-          setActivityLogsCache(logs);
-          setLastCacheTime(Date.now());
-          
-          // Set up Firebase listener for real-time status updates in sidebar
-          if (database) {
-            const statusesRef = ref(database, "statuses");
-            const unsubscribe = onValue(statusesRef, (snapshot) => {
-              const data = snapshot.val() || {};
-              setStatuses(data);
-              // Refresh activity logs when status data changes
-              loadActivityLogs();
-            });
-            
-            // Store the unsubscribe function for cleanup
-            window.sidebarStatusUnsubscribe = unsubscribe;
-          }
-        } catch (error) {
-          console.error('Error loading activity logs in sidebar window:', error);
-        }
-      };
-      
-      loadData();
-      
-      // Cleanup function
-      return () => {
-        if (window.sidebarStatusUnsubscribe) {
-          window.sidebarStatusUnsubscribe();
-        }
-      };
-      
-      // Listen for refresh events from main window
-      const handleRefresh = async () => {
-        try {
-          const logs = await getActivityLogs();
-          setActivityLogs(logs);
-          setActivityLogsCache(logs);
-          setLastCacheTime(Date.now());
-        } catch (error) {
-          console.error('Error refreshing activity logs:', error);
-        }
-      };
-      
-      if (window.electronAPI?.onRefreshActivityLogs) {
-        window.electronAPI.onRefreshActivityLogs(handleRefresh);
-      }
-    }, []);
-
-    // Initialize theme for sidebar window
-    useEffect(() => {
-      const initSidebarTheme = async () => {
-        const savedTheme = localStorage.getItem('theme') || 'dark';
-        if (savedTheme === 'system') {
-          try {
-            const systemTheme = await window.electronAPI.getSystemTheme();
-            document.documentElement.setAttribute('data-theme', systemTheme);
-          } catch (error) {
-            document.documentElement.setAttribute('data-theme', 'dark');
-          }
-        } else {
-          document.documentElement.setAttribute('data-theme', savedTheme);
-        }
-      };
-      
-      initSidebarTheme();
-      
-      // Listen for theme changes
-      if (window.electronAPI?.onThemeChanged) {
-        window.electronAPI.onThemeChanged((newTheme) => {
-          document.documentElement.setAttribute('data-theme', newTheme);
-        });
-      }
-    }, []);
-
     return (
       <div className="sidebar-window">
         <div className="sidebar-content">
@@ -1410,7 +1870,7 @@ function App() {
           </button>
           <ActivityLog 
             activityLogs={activityLogs} 
-            statuses={statuses}
+            statuses={effectiveStatuses}
             members={members}
             selectedTeam={selectedTeamFilter}
             selectedTeamsMulti={selectedTeamsMulti}
@@ -1419,6 +1879,53 @@ function App() {
           />
         </div>
       </div>
+    );
+  }
+
+  if (isPlannerWindow) {
+    return (
+      <div className="planner-window">
+        {plannerEnabled ? (
+          <>
+            <button
+              className="reset-layout-btn-window planner-reset-button"
+              onClick={resetPlannerLayout}
+              title="Reset planner width"
+            >
+              ⟲
+            </button>
+            <PlanningPanel
+              user={name}
+              defaults={plannerEnabled ? plannerDefaults[name] : {
+                ...(plannerDefaults[name] || {}),
+                enabled: false
+              }}
+              plans={plannerDays[name] || {}}
+              onOpenTeamOverview={() => window.electronAPI?.openTeamPlannerWindow()}
+              onError={handlePlannerError}
+            />
+          </>
+        ) : (
+          <div className="planner-disabled-message">
+            <span aria-hidden="true">📅</span>
+            <h2>Plan ahead is disabled</h2>
+            <p>Open Settings and enable “Plan Ahead” to use future planning and Team Overview.</p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (isTeamPlannerWindow) {
+    return (
+      <TeamPlanOverview
+        members={members}
+        defaults={effectivePlannerDefaults}
+        plans={plannerDays}
+        selectedTeam={selectedTeamFilter}
+        selectedTeamsMulti={selectedTeamsMulti}
+        onClose={() => window.electronAPI?.closeTeamPlannerWindow()}
+      />
     );
   }
 
@@ -1494,11 +2001,21 @@ function App() {
       <WindowControls />
       {/* Sidebar toggle arrow */}
       <button 
-        className={`sidebar-toggle ${isMaximized ? 'maximized' : 'normal'} ${sidebarOpen && isMaximized ? 'open' : ''}`}
+        className={`sidebar-toggle activity-toggle ${isMaximized ? 'maximized' : 'normal'} ${sidebarOpen && isMaximized ? 'open' : ''}`}
         onClick={toggleSidebar}
         title="Toggle Activity Log"
       >
-        {sidebarOpen ? '▶' : '◀'}
+        <span className="sidebar-toggle-label">Past days</span>
+        <span className="sidebar-toggle-arrow">{sidebarOpen ? '▶' : '◀'}</span>
+      </button>
+
+      <button
+        className={`sidebar-toggle planner-toggle ${isMaximized ? 'maximized' : 'normal'} ${plannerOpen && isMaximized ? 'open' : ''}`}
+        onClick={togglePlanner}
+        title="Toggle Plan Ahead"
+      >
+        <span className="sidebar-toggle-arrow">{plannerOpen ? '◀' : '▶'}</span>
+        <span className="sidebar-toggle-label">Plan ahead</span>
       </button>
 
       {/* Settings icon */}
@@ -1531,7 +2048,7 @@ function App() {
                 </button>
                 <ActivityLog 
                   activityLogs={activityLogs} 
-                  statuses={statuses}
+                  statuses={effectiveStatuses}
                   members={members}
                   selectedTeam={selectedTeamFilter}
                   selectedTeamsMulti={selectedTeamsMulti}
@@ -1574,6 +2091,70 @@ function App() {
         </div>
       )}
 
+      {isMaximized && (
+        <div
+          className={`planner-maximized ${plannerOpen ? 'open' : ''}`}
+          style={{ width: plannerOpen ? `${plannerWidth}px` : '0px' }}
+        >
+          {plannerOpen && (
+            <>
+            <button
+              className="reset-layout-btn-sidebar planner-reset-button"
+              onClick={resetPlannerLayout}
+              title="Reset planner width"
+            >
+              ⟲
+            </button>
+            {plannerEnabled ? (
+              <>
+                <PlanningPanel
+                  user={name}
+                  defaults={plannerEnabled ? plannerDefaults[name] : {
+                    ...(plannerDefaults[name] || {}),
+                    enabled: false
+                  }}
+                  plans={plannerDays[name] || {}}
+                  onOpenTeamOverview={() => window.electronAPI?.openTeamPlannerWindow()}
+                  onError={handlePlannerError}
+                />
+              </>
+            ) : (
+              <div className="planner-disabled-message">
+                <span aria-hidden="true">📅</span>
+                <h2>Plan ahead is disabled</h2>
+                <p>Open Settings and enable “Plan Ahead” to use future planning and Team Overview.</p>
+              </div>
+            )}
+            <div
+              className="planner-resize-handle"
+              role="separator"
+              aria-label="Resize Plan Ahead panel"
+              aria-orientation="vertical"
+              onMouseDown={(event) => {
+                event.preventDefault();
+                document.body.style.userSelect = 'none';
+                const startX = event.clientX;
+                const startWidth = plannerWidth;
+                const onMouseMove = (moveEvent) => {
+                  const nextWidth = startWidth + (startX - moveEvent.clientX);
+                  const clampedWidth = Math.max(480, Math.min(window.innerWidth * 0.45, nextWidth));
+                  setPlannerWidth(clampedWidth);
+                  localStorage.setItem('plannerWidth', String(clampedWidth));
+                };
+                const onMouseUp = () => {
+                  document.body.style.userSelect = '';
+                  document.removeEventListener('mousemove', onMouseMove);
+                  document.removeEventListener('mouseup', onMouseUp);
+                };
+                document.addEventListener('mousemove', onMouseMove);
+                document.addEventListener('mouseup', onMouseUp);
+              }}
+            />
+            </>
+          )}
+        </div>
+      )}
+
       {/* Update notification */}
       {showUpdateNotification && updateInfo && (
         <UpdateNotification 
@@ -1584,11 +2165,8 @@ function App() {
           updateProgress={updateProgress}
           onCancelUpdate={handleCancelUpdate}
           onRestartNow={async () => {
-            if (window.electronAPI?.restartApp && window.electronAPI?.markUpdateCompleted) {
+            if (window.electronAPI?.restartApp) {
               try {
-                // Mark that the update was completed before restarting
-                const currentVersion = await window.electronAPI.getAppVersion();
-                await window.electronAPI.markUpdateCompleted(currentVersion);
                 window.electronAPI.restartApp();
               } catch (error) {
                 console.error('Error during restart process:', error);
@@ -1663,6 +2241,24 @@ function App() {
                     <option value="window">Window</option>
                     <option value="maximized">Full screen</option>
                   </select>
+                </div>
+              </div>
+
+              <div className="setting-item">
+                <div className="setting-label" title="Enable or disable the optional future planning panel">
+                  <span className="setting-title">Plan Ahead</span>
+                  <label className="toggle-switch">
+                    <input
+                      type="checkbox"
+                      checked={plannerEnabled}
+                      onChange={(event) => {
+                        const enabled = event.target.checked;
+                        setPlannerEnabled(enabled);
+                        localStorage.setItem('planAheadEnabled', String(enabled));
+                      }}
+                    />
+                    <span className="toggle-slider"></span>
+                  </label>
                 </div>
               </div>
 
@@ -1795,26 +2391,44 @@ function App() {
       )}
       
       <div 
-        className={`header-area ${isMaximized && sidebarOpen ? 'sidebar-active' : ''}`}
+        className={`header-area ${isMaximized && sidebarOpen ? 'sidebar-active' : ''} ${isMaximized && plannerOpen ? 'planner-active' : ''}`}
         style={{
           '--header-margin-left': isMaximized ? (sidebarOpen ? `${sidebarWidth}px` : '0px') : '0px',
-          '--header-width': isMaximized ? (sidebarOpen ? `calc(100% - ${sidebarWidth}px)` : '100%') : '100%'
+          '--header-margin-right': isMaximized && plannerOpen ? `${plannerWidth}px` : '0px',
+          '--header-width': isMaximized
+            ? `calc(100% - ${sidebarOpen ? sidebarWidth : 0}px - ${plannerOpen ? plannerWidth : 0}px)`
+            : '100%'
         }}
       >
         <h1 className={`title-draggable ${showSettings ? 'settings-open' : ''}`}>
           <img src={iconPath} alt="Office or Home Office" className="app-icon" />
-          <span className="title-text">Office or Home Office</span>
+          <span className="brand-title-block">
+            <span className="title-text">
+              <span className="brand-office-text">Office</span>
+              <span className="brand-title-or">or</span>
+              <span className="brand-home-text">Home Office</span>
+            </span>
+          </span>
         </h1>
       </div>
 
       <div 
-        className={`content-area ${isMaximized && sidebarOpen ? 'sidebar-active' : ''}`}
+        className={`content-area ${isMaximized && sidebarOpen ? 'sidebar-active' : ''} ${isMaximized && plannerOpen ? 'planner-active' : ''}`}
         style={{
           '--content-margin-left': isMaximized ? (sidebarOpen ? `${sidebarWidth}px` : '0px') : '0px',
-          '--content-width': isMaximized ? (sidebarOpen ? `calc(100% - ${sidebarWidth}px)` : '100%') : '100%'
+          '--content-margin-right': isMaximized && plannerOpen ? `${plannerWidth}px` : '0px',
+          '--content-width': isMaximized
+            ? `calc(100% - ${sidebarOpen ? sidebarWidth : 0}px - ${plannerOpen ? plannerWidth : 0}px)`
+            : '100%'
         }}
       >
-        <div className="team-filter-container" style={{ marginBottom: "1rem" }}>
+        <div className="main-dashboard-grid">
+        <section className="dashboard-card dashboard-decision">
+        <div className="dashboard-card-heading">
+          <span>Personal details</span>
+          <strong>Your team and profile</strong>
+        </div>
+        <div className="team-filter-container">
           <label className="team-filter-label" htmlFor="team-filter-select">Dashboard for Team(s):</label>
           <select
             id="team-filter-select"
@@ -1867,14 +2481,23 @@ function App() {
           </div>
         )}
 
-        {!isNameSaved ? (
+        {isPersonalDetailsFormVisible({ isNameSaved, isEditingProfile }) ? (
           <div className="name-input-container" style={{ marginBottom: "1rem" }}>
             <div className="name-input-section">
               <input
                 type="text"
-                placeholder="Your name"
+                placeholder="Given Name, e.g. Alexandru"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="Family Name, e.g. Ionescu"
+                value={familyName}
+                onChange={(e) => {
+                  setFamilyName(e.target.value);
+                  setIdentityCollision(null);
+                }}
               />
               <div className="team-input-wrapper">
                 <input
@@ -1902,79 +2525,87 @@ function App() {
                   </div>
                 )}
               </div>
-              <button className="primary" onClick={handleSaveName} disabled={isDuplicateName}>
-                Save name
+              <button
+                className="primary"
+                onClick={() => handleSaveName(false)}
+                disabled={isDuplicateName && !familyName.trim()}
+              >
+                Save details
               </button>
+              {isEditingProfile && (
+                <button
+                  type="button"
+                  className="secondary cancel-personal-details-button"
+                  onClick={handleCancelPersonalDetails}
+                >
+                  Cancel
+                </button>
+              )}
             </div>
             {isDuplicateName && (
               <div className="duplicate-name-warning">
-                This name is already used by another team member. Please choose a different name.
+                This Given Name is already visible in the team. Complete Family Name to recover the matching profile,
+                or use a distinguishable Given Name.
+              </div>
+            )}
+            {identityCollision && (
+              <div className="identity-collision">
+                <p>
+                  We found an existing profile for {familyName.trim()} ({name.trim()}).
+                  Recover it or use different Given/Family Names.
+                </p>
+                <div className="identity-collision-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => handleSaveName(true)}
+                  >
+                    Recover profile
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setIdentityCollision(null);
+                      setFamilyName('');
+                    }}
+                  >
+                    Use different details
+                  </button>
+                </div>
               </div>
             )}
           </div>
         ) : (
           <div className="name-section-container" style={{ marginBottom: "1rem" }}>
             <div className="name-display-row">
-              <p><strong>Name:</strong> {name}</p>
+              <p><strong>User:</strong> {name}</p>
               <p><strong>Team:</strong> {team || '—'}</p>
-              <button className="secondary" onClick={handleEditNameTeam}>Edit Name/Team</button>
+              <button
+                className="secondary edit-personal-details-button"
+                onClick={handleEditNameTeam}
+              >
+                Edit Details
+              </button>
             </div>
           </div>
         )}
 
 
-        <div className="action-buttons" style={{ marginBottom: "2rem", display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
-          <div className="button-row-container" style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
-            <button 
-              className="primary" 
-              style={{ 
-                backgroundColor: "green", 
-                minWidth: "140px", 
-                height: "40px",
-                padding: "0.6rem 1rem",
-                whiteSpace: "nowrap"
-              }} 
-              onClick={() => saveStatus('yes')}
-            >
-              Office
-            </button>
-            <button 
-              className="primary" 
-              style={{ 
-                backgroundColor: "red", 
-                minWidth: "140px", 
-                height: "40px",
-                padding: "0.6rem 1rem",
-                whiteSpace: "nowrap"
-              }} 
-              onClick={() => saveStatus('no')}
-            >
-              Home Office
-            </button>
-          </div>
-          <div className="button-row-container" style={{ display: "flex", justifyContent: "center" }}>
-            <button 
-              className="primary" 
-              style={{ 
-                backgroundColor: "orange", 
-                minWidth: "140px", 
-                height: "40px",
-                padding: "0.6rem 1rem"
-              }} 
-              onClick={() => saveStatus('undecided')}
-            >
-              Not Sure Yet
-            </button>
-          </div>
-        </div>
+        </section>
 
+        <section className="dashboard-card dashboard-notifications">
+          <div className="dashboard-card-heading">
+            <span>Reminders</span>
+            <strong>Push-up notifications</strong>
+          </div>
         {notificationSummary && (
           <div className="notification-summary" style={{ whiteSpace: "pre-line", color: "#2e7d32", textAlign: "center" }}>
             {notificationSummary}
           </div>
         )}
 
-        <div style={{ marginBottom: "2rem" }}>
+        <div className="notification-panel">
           <div 
             className="accordion-header" 
             onClick={() => setShowNotifications(!showNotifications)}
@@ -1988,10 +2619,9 @@ function App() {
               {notifications.map((n, index) => (
                 <div key={index} className="notification-card">
                   <div className="notification-row">
-                    <label style={{ fontSize: "0.85rem", minWidth: "60px", color: "#666" }}>
-                      HH:MM
-                    </label>
-                    <div className="time-picker-container" style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                    <div className="notification-time-group">
+                      <span className="notification-time-label">Time</span>
+                      <div className="time-picker-container">
                       <select
                         value={n.time ? n.time.split(':')[0] : ''}
                         onChange={(e) => {
@@ -2000,14 +2630,7 @@ function App() {
                           newNotifications[index].time = `${e.target.value.padStart(2, '0')}:${currentMinutes}`;
                           setNotifications(newNotifications);
                         }}
-                        style={{ 
-                          fontFamily: 'monospace',
-                          fontSize: '0.9rem',
-                          padding: '4px 8px',
-                          border: '1px solid #ccc',
-                          borderRadius: '4px',
-                          width: '60px'
-                        }}
+                        className="notification-time-select"
                       >
                         <option value="" disabled>HH</option>
                         {Array.from({ length: 24 }, (_, i) => (
@@ -2025,14 +2648,7 @@ function App() {
                           newNotifications[index].time = `${currentHours}:${e.target.value.padStart(2, '0')}`;
                           setNotifications(newNotifications);
                         }}
-                        style={{ 
-                          fontFamily: 'monospace',
-                          fontSize: '0.9rem',
-                          padding: '4px 8px',
-                          border: '1px solid #ccc',
-                          borderRadius: '4px',
-                          width: '60px'
-                        }}
+                        className="notification-time-select"
                       >
                         <option value="" disabled>MM</option>
                         {Array.from({ length: 60 }, (_, i) => (
@@ -2041,41 +2657,44 @@ function App() {
                           </option>
                         ))}
                       </select>
-                      <span style={{ fontSize: '1.1rem', color: '#666', marginLeft: '5px' }}>🕐</span>
+                      <span className="notification-clock-icon" aria-hidden="true">🕐</span>
+                      </div>
                     </div>
-                    <span style={{ fontSize: "0.85rem", minWidth: "30px" }}>Zile:</span>
-                    <div className="checkbox-group">
-                      {["L", "Ma", "Mi", "J", "V"].map((day, i) => (
-                        <label key={i}>
-                          <input
-                            type="checkbox"
-                            checked={n.days.includes(day)}
-                            onChange={(e) => {
-                              const newNotifications = [...notifications];
-                              if (e.target.checked) {
-                                newNotifications[index].days.push(day);
-                              } else {
-                                newNotifications[index].days = newNotifications[index].days.filter(d => d !== day);
-                              }
-                              setNotifications(newNotifications);
-                            }}
-                          />
-                          {day}
-                        </label>
-                      ))}
+                    <div className="notification-days-group">
+                      <span className="notification-days-label">Days</span>
+                      <div className="checkbox-group">
+                        {["L", "Ma", "Mi", "J", "V"].map((day, i) => (
+                          <label key={i}>
+                            <input
+                              type="checkbox"
+                              checked={n.days.includes(day)}
+                              onChange={(e) => {
+                                const newNotifications = [...notifications];
+                                if (e.target.checked) {
+                                  newNotifications[index].days.push(day);
+                                } else {
+                                  newNotifications[index].days = newNotifications[index].days.filter(d => d !== day);
+                                }
+                                setNotifications(newNotifications);
+                              }}
+                            />
+                            {day}
+                          </label>
+                        ))}
+                      </div>
                     </div>
                     <button
                       className="danger"
                       onClick={() => deleteNotification(index)}
                       title="Delete notification"
-                      style={{ fontSize: "1rem", minWidth: "30px" }}
+                      aria-label="Delete notification"
                     >
                       ❌
                     </button>
                   </div>
                 </div>
               ))}
-              <div style={{ textAlign: "center", marginTop: "1rem" }}>
+              <div className="notification-add-row">
                 <button className="primary" onClick={addNotification}>
                   + Add notification
                 </button>
@@ -2083,6 +2702,23 @@ function App() {
             </div>
           )}
         </div>
+        </section>
+
+        <section className="dashboard-choice-bar">
+          <div className="action-buttons">
+            <div className="button-row-container">
+              <button className="primary status-choice-button office-choice" onClick={() => saveStatus('yes')}>
+                Office
+              </button>
+              <button className="primary status-choice-button home-choice" onClick={() => saveStatus('no')}>
+                Home Office
+              </button>
+            </div>
+            <button className="primary status-choice-button unsure-choice" onClick={() => saveStatus('undecided')}>
+              Not Sure Yet
+            </button>
+          </div>
+        </section>
 
         {statusMessage && (
           <div className="status-message" style={{ color: statusColor, marginTop: '10px', textAlign: 'center' }}>
@@ -2090,14 +2726,17 @@ function App() {
           </div>
         )}
 
-        <StatusGrid 
-          statuses={statuses}
-          tomorrowDate={tomorrow}
-          nextWorkingDayName={nextWorkDay}
-          members={members}
-          selectedTeam={selectedTeamFilter}
-          selectedTeamsMulti={selectedTeamsMulti}
-        />
+        <section className="dashboard-card dashboard-status">
+          <StatusGrid 
+            statuses={effectiveStatuses}
+            tomorrowDate={tomorrow}
+            nextWorkingDayName={nextWorkDay}
+            members={members}
+            selectedTeam={selectedTeamFilter}
+            selectedTeamsMulti={selectedTeamsMulti}
+          />
+        </section>
+        </div>
 
         {/* Version display in bottom left corner of main app */}
         <div className="app-version">

@@ -1,4 +1,8 @@
 // Enhanced Version checking and auto-update utility
+import { isNewerVersion } from './domainLogic';
+
+export { isNewerVersion } from './domainLogic';
+
 const GITHUB_API_URL = 'https://api.github.com/repos/moisalucian/office-or-home-office';
 const GITHUB_RELEASES_URL = `${GITHUB_API_URL}/releases/latest`;
 const VERSION_CHECK_INTERVAL = 2 * 60 * 60 * 1000; // 2 hours in milliseconds
@@ -49,8 +53,10 @@ export const checkForUpdates = async () => {
     
     const response = await fetch(GITHUB_RELEASES_URL);
     if (!response.ok) {
-      // Fallback to commits API if no releases
-      return await checkForUpdatesFromCommits();
+      if (response.status === 404) {
+        return { hasUpdate: false, error: 'No published release is available.' };
+      }
+      throw new Error(`GitHub release check failed with status ${response.status}`);
     }
     
     const releaseData = await response.json();
@@ -75,15 +81,19 @@ export const checkForUpdates = async () => {
     const postponedVersion = getPostponedVersion();
     const wasPostponed = postponedVersion === latestVersion;
     
+    const downloadAsset = releaseData.assets.find(asset =>
+      asset.name.endsWith('.zip') || asset.name.endsWith('.exe')
+    );
     return {
       hasUpdate,
       currentVersion,
       latestVersion,
       releaseNotes: releaseData.body || 'No release notes available',
       releaseDate: new Date(releaseData.published_at).toLocaleDateString(),
-      downloadUrl: releaseData.assets.find(asset => 
-        asset.name.includes('win') || asset.name.includes('.exe') || asset.name.includes('.zip')
-      )?.browser_download_url,
+      downloadUrl: downloadAsset?.browser_download_url,
+      downloadSha256: downloadAsset?.digest?.startsWith('sha256:')
+        ? downloadAsset.digest.slice('sha256:'.length)
+        : null,
       wasDismissed,
       wasPostponed
     };
@@ -91,72 +101,6 @@ export const checkForUpdates = async () => {
     console.error('Version check failed:', error);
     return { hasUpdate: false, error: error.message };
   }
-};
-
-// Fallback to commits if no releases are available
-const checkForUpdatesFromCommits = async () => {
-  try {
-    const response = await fetch(`${GITHUB_API_URL}/commits/main`);
-    if (!response.ok) throw new Error('Failed to fetch commit info');
-    
-    const data = await response.json();
-    const latestCommitSha = data.sha.substring(0, 7);
-    const currentVersion = await getCurrentVersion();
-    
-    // For commit-based versioning, use commit SHA comparison
-    const storedCommitSha = localStorage.getItem('currentCommitSha') || '';
-    const hasUpdate = storedCommitSha !== latestCommitSha;
-    
-    if (hasUpdate) {
-      localStorage.setItem('latestCommitSha', latestCommitSha);
-    }
-    
-    return {
-      hasUpdate,
-      currentVersion,
-      latestVersion: `${currentVersion}-${latestCommitSha}`,
-      commitMessage: data.commit.message,
-      commitDate: new Date(data.commit.committer.date).toLocaleDateString(),
-      isCommitBased: true
-    };
-  } catch (error) {
-    console.error('Commit-based version check failed:', error);
-    return { hasUpdate: false, error: error.message };
-  }
-};
-
-// Compare semantic versions (e.g., 1.2.3 vs 1.2.4)
-const isNewerVersion = (latest, current) => {
-  console.log(`Comparing versions: ${latest} vs ${current}`);
-  
-  const parseVersion = (version) => {
-    // Handle version strings that might contain extra text
-    const cleanVersion = version.replace(/[^\d.]/g, '').split('.').slice(0, 3);
-    return cleanVersion.map(num => parseInt(num, 10) || 0);
-  };
-  
-  const latestParts = parseVersion(latest);
-  const currentParts = parseVersion(current);
-  
-  console.log('Latest parts:', latestParts);
-  console.log('Current parts:', currentParts);
-  
-  for (let i = 0; i < Math.max(latestParts.length, currentParts.length); i++) {
-    const latestPart = latestParts[i] || 0;
-    const currentPart = currentParts[i] || 0;
-    
-    if (latestPart > currentPart) {
-      console.log(`Latest is newer: ${latestPart} > ${currentPart}`);
-      return true;
-    }
-    if (latestPart < currentPart) {
-      console.log(`Current is newer: ${currentPart} > ${latestPart}`);
-      return false;
-    }
-  }
-  
-  console.log('Versions are equal');
-  return false;
 };
 
 // Update action handlers
@@ -201,7 +145,7 @@ export const manualUpdateCheck = async () => {
   return await checkForUpdates();
 };
 
-export const downloadAndInstallUpdate = async (downloadUrl, version) => {
+export const downloadAndInstallUpdate = async (downloadUrl, version, downloadSha256 = null) => {
   console.log('[Update] downloadAndInstallUpdate called with URL:', downloadUrl, 'version:', version);
   if (!downloadUrl) {
     console.error('[Update] No download URL provided');
@@ -212,7 +156,7 @@ export const downloadAndInstallUpdate = async (downloadUrl, version) => {
     try {
       console.log('[Update] Starting download via electronAPI.downloadAndInstallUpdate');
       result = await Promise.race([
-        window.electronAPI.downloadAndInstallUpdate(downloadUrl),
+        window.electronAPI.downloadAndInstallUpdate(downloadUrl, downloadSha256),
         new Promise((_, reject) => setTimeout(() => reject(new Error('Download timeout - please try again or download manually')), 120000))
       ]);
       console.log('[Update] Download result:', result);
@@ -261,7 +205,9 @@ export const downloadAndInstallUpdate = async (downloadUrl, version) => {
     }
   } else {
     console.error('[Update] electronAPI.downloadAndInstallUpdate or extractAndInstallUpdate not available');
-    window.open(downloadUrl, '_blank');
+    if (window.electronAPI?.openExternalUrl) {
+      await window.electronAPI.openExternalUrl(downloadUrl);
+    }
     throw new Error('Auto-update not available, opened download page');
   }
 }

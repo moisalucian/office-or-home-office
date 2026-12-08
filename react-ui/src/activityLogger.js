@@ -1,44 +1,16 @@
 import { database } from "./firebase";
 import { ref, set, get, remove } from "firebase/database";
 import { waitForAuth } from "./auth";
+import { formatLocalDateKey, parseLocalDateKey } from "./utils/dateUtils";
 
 // Helper function to get current date in YYYY-MM-DD format
 const getCurrentDateKey = () => {
-  return new Date().toISOString().split('T')[0];
-};
-
-// Helper function to get working days (Monday-Friday) going back from today
-const getWorkingDays = (count = 5) => {
-  const days = [];
-  const today = new Date();
-  let current = new Date(today);
-  
-  while (days.length < count) {
-    // Only add weekdays (Monday = 1, Friday = 5)
-    if (current.getDay() >= 1 && current.getDay() <= 5) {
-      days.push(current.toISOString().split('T')[0]);
-    }
-    current.setDate(current.getDate() - 1);
-  }
-  
-  return days.reverse(); // Most recent last
-};
-
-// Helper function to get last N calendar days (including weekends)
-const getLastNDays = (count = 7) => {
-  const days = [];
-  const today = new Date();
-  for (let i = 0; i < count; i++) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    days.push(d.toISOString().split('T')[0]);
-  }
-  return days.reverse(); // Most recent last
+  return formatLocalDateKey(new Date());
 };
 
 // Helper function to format status for display
 const formatStatusMessage = (user, status, targetDate) => {
-  const targetDay = new Date(targetDate).toLocaleDateString('en-US', { weekday: 'long' });
+  const targetDay = parseLocalDateKey(targetDate).toLocaleDateString('en-US', { weekday: 'long' });
   
   switch (status) {
     case 'yes':
@@ -110,7 +82,7 @@ const getLastWorkingDays = (count = 7) => {
   let current = new Date(today);
   while (days.length < count) {
     if (current.getDay() >= 1 && current.getDay() <= 5) {
-      days.push(current.toISOString().split('T')[0]);
+      days.push(formatLocalDateKey(current));
     }
     current.setDate(current.getDate() - 1);
   }
@@ -164,7 +136,7 @@ export const getActivityLogs = async () => {
     
     sortedDates.forEach(dateKey => {
       const dayLog = logs[dateKey];
-      const dayName = new Date(dateKey).toLocaleDateString('en-US', {
+      const dayName = parseLocalDateKey(dateKey).toLocaleDateString('en-US', {
         weekday: 'long',
         year: 'numeric',
         month: 'long', 
@@ -189,16 +161,6 @@ export const getActivityLogs = async () => {
   } catch (error) {
     console.error("Error fetching activity logs:", error);
     return [];
-  }
-};
-
-// Get color for status (keeping for backward compatibility)
-const getStatusColor = (status) => {
-  switch (status) {
-    case 'yes': return '#4caf50'; // Brighter Green
-    case 'no': return '#f44336';  // Brighter Red  
-    case 'undecided': return '#ff9800'; // Brighter Orange
-    default: return '#999';
   }
 };
 

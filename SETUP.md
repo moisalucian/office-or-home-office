@@ -58,9 +58,8 @@ VITE_FIREBASE_APP_ID=1:123456789:web:abcdefghijklmnop
    ```
 
 ### 3. Security Rules (Important for Team Admins!)
-For team usage, update your Firebase Realtime Database rules. Since version 2.2, the app
-also uses an `activityLogs` node and a `members` node (name -> team), so make sure your
-rules cover the whole database, not just `statuses`:
+The rules below are for an isolated development/test database only. Do not use them
+as the permanent rules for a production team database.
 
 ```json
 {
@@ -71,7 +70,7 @@ rules cover the whole database, not just `statuses`:
 }
 ```
 
-If you'd rather scope rules per-node instead of opening the whole database, list all three:
+If you'd rather scope rules per-node instead of opening the whole database, cover all six nodes used by the app:
 
 ```json
 {
@@ -87,12 +86,26 @@ If you'd rather scope rules per-node instead of opening the whole database, list
     "members": {
       ".read": true,
       ".write": true
+    },
+    "profilesByIdentity": {
+      ".read": true,
+      ".write": true
+    },
+    "plannerDefaults": {
+      ".read": true,
+      ".write": true
+    },
+    "plannerDays": {
+      ".read": true,
+      ".write": true
     }
   }
 }
 ```
 
-**Note:** These rules allow anyone with the database URL to read/write. For production use, implement proper authentication rules.
+**Warning:** These examples allow anyone with the database URL to read/write. Before
+sharing the app broadly, replace them with Anonymous-Authentication-aware rules that
+restrict each user to allowed profile/member/planner records and team data.
 
 ### 4. Changing Configuration Later
 - Open the app and go to Settings (gear icon)
@@ -105,7 +118,7 @@ If you'd rather scope rules per-node instead of opening the whole database, list
 ## For Developers
 
 ### Prerequisites
-- Node.js 18+ 
+- Node.js 22.12+ (Vite 7 requires a supported modern Node release)
 - Git
 - Firebase account
 
@@ -113,16 +126,15 @@ If you'd rather scope rules per-node instead of opening the whole database, list
 ```bash
 git clone https://github.com/moisalucian/office-or-home-office.git
 cd office-or-home-office
-npm install
-cd react-ui
-npm install
+npm ci
+npm ci --prefix react-ui
 ```
 
 ### 2. Firebase Setup
 1. Create a Firebase project (see user instructions above)
 2. The app will prompt you to configure Firebase on first launch
 3. Enter your Firebase configuration details in the dialog
-> **Note**: The app no longer uses `.env` files. All Firebase configuration is handled through the UI and stored securely in the app's user data directory.
+> **Note**: The app no longer uses `.env` files. Firebase configuration is handled through the UI and stored as local JSON in Electron's user-data directory. It is not encrypted.
 
 ### 3. Development
 ```bash
@@ -152,13 +164,82 @@ The app uses this simple structure:
 {
   "statuses": {
     "UserName": {
-      "status": "office|home|away|lunch|meeting|vacation",
-      "timestamp": 1634567890123,
-      "name": "UserName"
+      "status": "yes|no|undecided",
+      "date": "2026-11-27",
+      "updatedAt": "Thursday, November 26, 2026 at 10:00:00 PM"
+    }
+  },
+  "members": {
+    "UserName": {
+      "team": "TeamName",
+      "givenName": "Alexandru",
+      "familyName": "Ionescu",
+      "identityKey": "alexandru__ionescu",
+      "ownerUid": "firebase-anonymous-auth-uid",
+      "updatedAt": "2026-11-26T20:00:00.000Z"
+    }
+  },
+  "profilesByIdentity": {
+    "alexandru__ionescu": {
+      "givenName": "Alexandru",
+      "familyName": "Ionescu",
+      "userName": "Alexandru",
+      "team": "TeamName",
+      "ownerUid": "firebase-anonymous-auth-uid",
+      "updatedAt": "2026-11-26T20:00:00.000Z"
+    }
+  },
+  "plannerDefaults": {
+    "UserName": {
+      "enabled": true,
+      "weekdays": {
+        "1": "yes",
+        "2": "no",
+        "3": "empty",
+        "4": "yes",
+        "5": "no"
+      },
+      "updatedAt": "2026-11-26T20:00:00.000Z"
+    }
+  },
+  "plannerDays": {
+    "UserName": {
+      "2026-12-01": {
+        "status": "yes",
+        "source": "explicit",
+        "updatedAt": "2026-11-26T20:00:00.000Z"
+      }
+    }
+  },
+  "activityLogs": {
+    "2026-11-26": {
+      "lastUpdated": "2026-11-26T20:00:00.000Z",
+      "entries": [
+        {
+          "time": "22:00",
+          "user": "UserName",
+          "status": "yes",
+          "targetDate": "2026-11-27",
+          "timestamp": "2026-11-26T20:00:00.000Z"
+        }
+      ]
     }
   }
 }
 ```
+
+`plannerDefaults` is a recurring Monday-Friday forecast. `plannerDays` contains only
+explicit date decisions, including explicit empty exceptions. Planner writes do not
+create `activityLogs` entries. When an explicit plan becomes tomorrow, the app promotes
+that one date into the existing current status flow.
+
+Firebase Anonymous Authentication establishes a Firebase user identity, but it does
+not by itself authorize every read/write operation. Database rules must still define
+which team/member records that identity is allowed to access.
+
+Given Name + Family Name is a recovery convenience for a trusted internal team, not
+secure authentication. The UI displays Given Name as `User`; Family Name is used only
+for explicit profile recovery and collision checks.
 
 ---
 
@@ -171,9 +252,8 @@ The app uses this simple structure:
 - If the app shows a Firebase configuration dialog on startup, your configuration needs to be set up
 
 ### Build issues
-- Make sure you have Node.js 18+ installed
-- Delete `node_modules` and run `npm install` again
-- Check that you've run `npm install` in both root and `react-ui` folders
+- Make sure you have Node.js 22.12+ installed
+- Delete `node_modules` and `react-ui/node_modules`, then run `npm ci` and `npm ci --prefix react-ui`
 
 ### Performance issues
 - The app runs in the system tray - check your tray area

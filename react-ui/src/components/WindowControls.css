@@ -5,17 +5,48 @@
   display: flex;
   gap: 0.3rem;
   z-index: 1000;
+  -webkit-app-region: no-drag !important;
+  z-index: 1002;
 }
 
 .window-controls button {
+  width: 34px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--control-button-bg);
   border: none;
   border-radius: 6px;
   color: var(--control-button-text);
   font-size: 1rem;
-  padding: 0.3rem 0.6rem;
+  padding: 0;
   cursor: pointer;
   transition: background 0.3s, color 0.3s;
+  -webkit-app-region: no-drag !important;
+  user-select: none;
+  -webkit-user-select: none;
+  position: relative;
+}
+
+.window-controls .window-control-hitbox {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  -webkit-app-region: no-drag !important;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.window-controls button:focus,
+.window-controls button:focus-visible,
+.window-controls button:active {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .window-controls button:hover {

@@ -27,6 +27,8 @@
 - 🔄 **Auto-Updates**: Automatic update notifications and installation
 - 🎨 **Themes**: Dark/Light/System theme support
 - 🔊 **Notification Sounds**: Multiple sound options for alerts (default: Three Note Doorbell)
+- 📅 **Optional Planning**: Plan future working days by week or month, with recurring weekday defaults
+- 👥 **Team Plan Overview**: Full-screen, read-only team planning view for the next available week or month
 
 ---
 
@@ -41,21 +43,22 @@ See [**SETUP.md**](SETUP.md) - "For Developers" section for complete development
 ## 🚀 How It Works
 
 1. **First Launch**: Configure Firebase connection through the built-in setup wizard
-2. **Set Your Status**: Choose from Office, Home, Away, Lunch, Meeting, or Vacation
+2. **Set Your Status**: Choose Office, Home Office, or Not Sure Yet for the next working day
 3. **Team Visibility**: All team members see real-time status updates
 4. **Smart Reminders**: Get notified to update your status at your preferred times (default: Three Note Doorbell sound)
 5. **Activity History**: Track team presence patterns over time
+6. **Plan Ahead (Optional)**: Enable it in Settings, then open the right-side panel to set future dates or enable a recurring weekday pattern
 
 ---
 
 ## 🔧 Configuration
 
-The app uses Firebase Realtime Database for team synchronization. On first launch, you'll see a Firebase configuration dialog where you can enter your team's Firebase settings. The configuration is stored securely in your app's user data directory.
+The app uses Firebase Realtime Database for team synchronization. On first launch, you'll see a Firebase configuration dialog where you can enter your team's Firebase settings. The configuration is stored as local JSON in Electron's user-data directory; it is not encrypted storage.
 
 **Key Features:**
 - **Smart Configuration UI**: Easy-to-use dialog with change tracking
 - **No Manual File Editing**: All configuration is handled through the interface
-- **Secure Storage**: Configuration stored in your system's user data directory
+- **Local Storage**: Configuration stored in the current Windows user's app-data directory
 - **Team Sharing**: Team admins can easily share configuration details with team members
 
 ---

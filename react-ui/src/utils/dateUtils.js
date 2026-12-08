@@ -1,5 +1,18 @@
 import { DAYS } from './constants';
 
+export const formatLocalDateKey = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+export const parseLocalDateKey = (dateKey) => {
+  const [year, month, day] = (dateKey || '').split('-').map(Number);
+  if (!year || !month || !day) return new Date(NaN);
+  return new Date(year, month - 1, day, 12);
+};
+
 /**
  * Get human readable timestamp
  */
@@ -53,7 +66,7 @@ export const getDayName = (date) => {
  */
 export const getTomorrowDate = () => {
   const nextWorkingDay = getNextWorkingDay();
-  return nextWorkingDay.toISOString().split("T")[0];
+  return formatLocalDateKey(nextWorkingDay);
 };
 
 /**
@@ -78,7 +91,7 @@ export const getStatusTargetDate = () => {
     tomorrow.setDate(tomorrow.getDate() + 1);
   }
   
-  return tomorrow.toISOString().split('T')[0];
+  return formatLocalDateKey(tomorrow);
 };
 
 /**
@@ -101,7 +114,7 @@ export const getStatusTargetDayName = () => {
  * Calculate optimal window height based on content
  */
 export const calculateOptimalHeight = (statuses, tomorrowDate) => {
-  const tomorrowStatuses = Object.entries(statuses).filter(([_, v]) => v.date === tomorrowDate);
+  const tomorrowStatuses = Object.values(statuses).filter((status) => status.date === tomorrowDate);
   const statusCount = tomorrowStatuses.length;
   
   // Base height for header, buttons, and other content

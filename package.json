@@ -1,6 +1,6 @@
 {
   "name": "office-or-homeoffice",
-  "version": "2.1.21",
+  "version": "3.0.0",
   "description": "Office or Remote status tracking app",
   "main": "electron/main.js",
   "repository": {
@@ -8,12 +8,12 @@
     "url": "https://github.com/moisalucian/office-or-home-office.git"
   },
   "scripts": {
-    "start": "cross-env NODE_ENV=development concurrently -k \"npm run dev --prefix react-ui\" \"npm run electron-dev\"",
-    "electron-dev": "electron .",
+    "start": "cross-env NODE_ENV=development node scripts/start-dev.js",
+    "electron-dev": "wait-on http://localhost:5173 && electron .",
     "version": "1.0.175",
     "build-react": "npm run build --prefix react-ui",
     "copy-react": "xcopy \"react-ui\\dist\" \"electron\\dist\" /E /I /Y",
-    "copy-icons": "copy \"build\\icon-black.ico\" \"electron\\dist\\icon-black.ico\" && copy \"build\\icon-white.ico\" \"electron\\dist\\icon-white.ico\"",
+    "copy-icons": "copy \"electron\\icon-black.ico\" \"electron\\dist\\icon-black.ico\" && copy \"electron\\icon-white.ico\" \"electron\\dist\\icon-white.ico\"",
     "build": "npm run build-react && npm run copy-react && npm run copy-icons && electron-builder"
   },
   "keywords": [],
@@ -38,7 +38,7 @@
   "build": {
     "appId": "com.office.homeoffice.app",
     "productName": "Office or Home Office",
-    "icon": "build/icon.ico",
+    "icon": "icon-white.ico",
     "files": [
       "electron/**",
       "package.json"
@@ -50,12 +50,13 @@
       }
     ],
     "directories": {
-      "buildResources": "build"
+      "buildResources": "electron"
     },
     "win": {
       "target": "portable",
-      "icon": "build/icon.ico",
+      "icon": "icon-white.ico",
       "forceCodeSigning": false,
+      "signAndEditExecutable": false,
       "publish": {
         "provider": "github"
       }
